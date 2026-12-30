@@ -4,6 +4,7 @@ import {
   starterPlans,
   type LaunchPlanRequest,
   type FlowShape,
+  type ScenarioInputs,
 } from "@/lib/launch-plan/index";
 import {
   styles,
@@ -29,6 +30,7 @@ export async function POST(request: Request) {
       plan: input,
       starter,
       lock = "Off",
+      scenario,
     } = JSON.parse(raw) as LaunchPlanRequest & {
       starter?: string;
       lock?: Lock;
@@ -112,6 +114,10 @@ export async function POST(request: Request) {
       )
         return invalid("Check trigger levels and times.");
     }
+    if (scenario && !validScenario(scenario, positive, int))
+      return invalid(
+        "Check scenario inputs. Counts are 0–24, slice counts 1–20, and buy size must be positive.",
+      );
     const run = (shape: FlowShape) => {
       const blocked: string[] = [];
       // Drop the earliest violating rung and replay before deciding on later triggers.
@@ -119,6 +125,7 @@ export async function POST(request: Request) {
         const result = runLaunchPlan({
           launch,
           flow: { shape, seed, custom },
+          scenario,
           // Keep the final custom bucket aligned with the requested horizon.
           candleIntervalSeconds:
             shape === "custom" && custom && custom.durationSeconds % 15 !== 0
@@ -167,4 +174,39 @@ export async function POST(request: Request) {
       "Unable to rehearse this plan. Check the curve, fees and rung sizes.",
     );
   }
+}
+
+function validScenario(
+  scenario: ScenarioInputs,
+  positive: (n: string) => boolean,
+  int: (n: number, min: number, max: number) => boolean,
+): boolean {
+  if (typeof scenario !== "object" || scenario === null) return false;
+  if (
+    scenario.creatorInitialBuy !== undefined &&
+    !positive(scenario.creatorInitialBuy)
+  )
+    return false;
+  const countOk = (value: boolean | number | undefined) =>
+    value === undefined ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && int(value, 0, 24));
+  if (
+    !countOk(scenario.snipers) ||
+    !countOk(scenario.clippers) ||
+    !countOk(scenario.earlySellers) ||
+    !countOk(scenario.bondDip) ||
+    !countOk(scenario.buyWave)
+  )
+    return false;
+  const slices = scenario.timeSlicedSells;
+  if (slices === undefined || typeof slices === "boolean") return true;
+  if (typeof slices === "number") return int(slices, 1, 20);
+  if (typeof slices !== "object" || slices === null) return false;
+  return (
+    (slices.count === undefined || int(slices.count, 1, 20)) &&
+    (slices.intervalSeconds === undefined ||
+      int(slices.intervalSeconds, 1, 3600)) &&
+    (slices.bagShareBps === undefined || int(slices.bagShareBps, 1, 10000))
+  );
 }

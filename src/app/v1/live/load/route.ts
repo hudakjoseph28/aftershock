@@ -1,5 +1,6 @@
 import { drydockEngine } from "@/lib/drydock/engine";
 import { jsonResult, readJson } from "@/lib/engine/http";
+import { startSampleWarmup } from "@/lib/live-token/load";
 import type { LoadLiveTokenRequest } from "@/lib/drydock/contract";
 
 export const runtime = "nodejs";
@@ -17,5 +18,6 @@ export async function POST(request: Request) {
       },
     });
   }
+  startSampleWarmup();
   return jsonResult(await drydockEngine.loadLiveToken(body));
 }

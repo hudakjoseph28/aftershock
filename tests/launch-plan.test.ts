@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { LAUNCH_PRESETS } from "@/lib/drydock/presets";
+import { LAUNCH_PRESETS, presetById } from "@/lib/drydock/presets";
+import { formatUiAmount } from "@/lib/drydock/amounts";
+import { POST } from "@/app/v1/launch-plan/route";
 import {
   DEFAULT_FLOW_SHAPE,
+  STARTER_BUY_FRACTION,
   generateBackgroundTape,
   runLaunchPlan,
+  starterBuyQuote,
   starterPlanById,
   starterPlans,
 } from "@/lib/launch-plan/index";
@@ -170,6 +174,35 @@ describe("launch-plan runner", () => {
     assert.ok((result.timeToBondSeconds ?? 999) <= 90);
   });
 
+  it("bonds near-instant flow on every launch preset", () => {
+    for (const preset of LAUNCH_PRESETS) {
+      const threshold = Number(
+        formatUiAmount(
+          BigInt(preset.config.migrationQuoteThreshold),
+          preset.config.quoteDecimals,
+        ),
+      );
+      for (const seed of [7, 42, 99]) {
+        const result = runLaunchPlan({
+          launch: preset.config,
+          plan: starterPlanById(preset.config, "hold"),
+          flow: { shape: "near-instant-bond", seed },
+        });
+        assert.equal(result.bonded, true, `${preset.id} seed ${seed} did not bond`);
+        assert.ok(result.timeToBondSeconds !== null);
+        assert.ok((result.timeToBondSeconds ?? 999) <= 90);
+        const bondIndex = result.fills.findIndex(
+          (fill) => fill.tSeconds === result.timeToBondSeconds,
+        );
+        const reserve = Number(result.chart[bondIndex + 1]?.quoteReserve ?? 0);
+        assert.ok(
+          reserve + 1e-9 >= threshold,
+          `${preset.id} seed ${seed} reserve ${reserve} < ${threshold}`,
+        );
+      }
+    }
+  });
+
   it("includes second-leg and custom shapes in a full rehearsal", () => {
     const second = runLaunchPlan({
       launch,
@@ -206,6 +239,115 @@ describe("launch-plan runner", () => {
     assert.ok(plans.length >= 4);
     assert.ok(plans.some((plan) => plan.id === "hold"));
     assert.ok(plans.some((plan) => plan.rungs.some((rung) => rung.trigger.type === "at-bond")));
+  });
+
+  it("scales starter buys to a fraction of each preset bond target", () => {
+    const bags = presetById("bags-default")!.config;
+    const practiceBuy = starterBuyQuote(launch);
+    const bagsBuy = starterBuyQuote(bags);
+    assert.equal(practiceBuy, "0.01");
+    assert.equal(bagsBuy, "4.25");
+    assert.notEqual(bagsBuy, "0.01");
+    for (const preset of LAUNCH_PRESETS) {
+      const threshold = Number(
+        formatUiAmount(
+          BigInt(preset.config.migrationQuoteThreshold),
+          preset.config.quoteDecimals,
+        ),
+      );
+      const buy = Number(starterBuyQuote(preset.config));
+      assert.ok(Math.abs(buy / threshold - STARTER_BUY_FRACTION) < 1e-6);
+      const first = starterPlanById(preset.config, "disclosed-first-buy");
+      assert.equal(first?.rungs[0]?.size.kind, "quote");
+      if (first?.rungs[0]?.size.kind === "quote") {
+        assert.equal(first.rungs[0].size.amount, starterBuyQuote(preset.config));
+      }
+    }
+  });
+
+  it("replays the same scenario path and keeps the base tape intact", () => {
+    const bags = presetById("bags-default")!.config;
+    const scenario = {
+      creatorInitialBuy: "2.5",
+      snipers: 3,
+      clippers: 2,
+      bondDip: true,
+      timeSlicedSells: true,
+      buyWave: true,
+    };
+    const request = {
+      launch: bags,
+      plan: starterPlanById(bags, "hold"),
+      flow: { shape: "healthy-buy-wave" as const, seed: 42 },
+      scenario,
+    };
+    const first = runLaunchPlan(request);
+    const second = runLaunchPlan(request);
+    assert.deepEqual(first.fills, second.fills);
+    assert.deepEqual(first.backgroundTape, second.backgroundTape);
+    assert.equal(first.planHash, second.planHash);
+    const baseline = runLaunchPlan({
+      launch: bags,
+      plan: starterPlanById(bags, "hold"),
+      flow: { shape: "healthy-buy-wave", seed: 42 },
+    });
+    assert.deepEqual(
+      baseline.backgroundTape,
+      first.backgroundTape.filter((intent) => intent.id.startsWith("crowd-")),
+    );
+    assert.equal(
+      first.fills.find((fill) => fill.actor === "creator" && fill.side === "buy")
+        ?.amountIn,
+      "2.5",
+    );
+    assert.equal(
+      first.fills.filter((fill) => fill.actor === "creator" && fill.side === "sell")
+        .length,
+      4,
+    );
+    assert.equal(
+      first.backgroundTape.filter((intent) => intent.id.startsWith("sniper-")).length,
+      3,
+    );
+    assert.equal(
+      first.backgroundTape.filter((intent) => intent.id.startsWith("clipper-")).length,
+      4,
+    );
+    assert.equal(
+      first.backgroundTape.filter((intent) => intent.id.startsWith("dip-")).length,
+      4,
+    );
+    assert.equal(
+      first.backgroundTape.filter((intent) => intent.id.startsWith("wave-")).length,
+      24,
+    );
+  });
+
+  it("accepts scenario inputs on the launch-plan route", async () => {
+    const bags = presetById("bags-default")!.config;
+    const response = await POST(
+      new Request("http://localhost/v1/launch-plan", {
+        method: "POST",
+        body: JSON.stringify({
+          launch: bags,
+          starter: "hold",
+          flow: { shape: "healthy-buy-wave", seed: 17 },
+          scenario: { creatorInitialBuy: "1.5", snipers: true, buyWave: 8 },
+        }),
+      }),
+    );
+    const body = await response.json();
+    assert.equal(response.status, 200, body.error?.message);
+    assert.equal(body.value.result.scenario.creatorInitialBuy, "1.5");
+    assert.equal(body.value.result.scenario.snipers, 3);
+    assert.equal(body.value.result.scenario.buyWave, 8);
+    assert.equal(
+      body.value.result.fills.find(
+        (fill: { actor: string; side: string }) =>
+          fill.actor === "creator" && fill.side === "buy",
+      )?.amountIn,
+      "1.5",
+    );
   });
 
   it("keeps generation and quoting fast", () => {

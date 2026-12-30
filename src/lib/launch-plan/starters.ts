@@ -4,7 +4,27 @@ import {
   currentMarketCap,
   defaultDesignHolders,
 } from "@/lib/drydock/session";
+import { formatQuoteUi, quoteThresholdUi } from "./scenario";
 import type { LaunchPlan } from "./types";
+
+/** First disclosed buy is 5% of this launch's bond target. */
+export const STARTER_BUY_FRACTION = 0.05;
+/** Dip buy is half the starter first buy. */
+export const STARTER_DIP_FRACTION = 0.025;
+
+export function starterBuyQuote(launch: LaunchConfig): string {
+  return formatQuoteUi(
+    Math.max(quoteThresholdUi(launch) * STARTER_BUY_FRACTION, 0),
+    launch.quoteDecimals,
+  );
+}
+
+export function starterDipQuote(launch: LaunchConfig): string {
+  return formatQuoteUi(
+    Math.max(quoteThresholdUi(launch) * STARTER_DIP_FRACTION, 0),
+    launch.quoteDecimals,
+  );
+}
 
 /**
  * Example disclosed plans. Sizes are rehearsal inputs, not recommendations.
@@ -14,6 +34,8 @@ export function starterPlans(launch: LaunchConfig): LaunchPlan[] {
   const twoX = scaleCap(openCap, 2);
   const threeX = scaleCap(openCap, 3);
   const half = scaleCap(openCap, 0.7);
+  const firstBuy = starterBuyQuote(launch);
+  const dipBuy = starterDipQuote(launch);
 
   return [
     {
@@ -32,7 +54,7 @@ export function starterPlans(launch: LaunchConfig): LaunchPlan[] {
           label: "Buy at launch",
           side: "buy",
           trigger: { type: "launch" },
-          size: { kind: "quote", amount: launch.quoteAsset === "USDC" ? "10" : "0.01" },
+          size: { kind: "quote", amount: firstBuy },
         },
       ],
     },
@@ -47,7 +69,7 @@ export function starterPlans(launch: LaunchConfig): LaunchPlan[] {
           label: "Buy at launch",
           side: "buy",
           trigger: { type: "launch" },
-          size: { kind: "quote", amount: launch.quoteAsset === "USDC" ? "10" : "0.01" },
+          size: { kind: "quote", amount: firstBuy },
         },
         {
           id: "time-slice-sell",
@@ -70,7 +92,7 @@ export function starterPlans(launch: LaunchConfig): LaunchPlan[] {
           label: "Buy at launch",
           side: "buy",
           trigger: { type: "launch" },
-          size: { kind: "quote", amount: launch.quoteAsset === "USDC" ? "10" : "0.01" },
+          size: { kind: "quote", amount: firstBuy },
         },
         {
           id: "sell-2x",
@@ -99,7 +121,7 @@ export function starterPlans(launch: LaunchConfig): LaunchPlan[] {
           label: "Buy at launch",
           side: "buy",
           trigger: { type: "launch" },
-          size: { kind: "quote", amount: launch.quoteAsset === "USDC" ? "10" : "0.01" },
+          size: { kind: "quote", amount: firstBuy },
         },
         {
           id: "sell-at-bond",
@@ -113,7 +135,7 @@ export function starterPlans(launch: LaunchConfig): LaunchPlan[] {
           label: "Buy if market cap is at or below the labeled dip",
           side: "buy",
           trigger: { type: "market-cap-at-or-below", marketCapQuote: half },
-          size: { kind: "quote", amount: launch.quoteAsset === "USDC" ? "5" : "0.01" },
+          size: { kind: "quote", amount: dipBuy },
         },
       ],
     },

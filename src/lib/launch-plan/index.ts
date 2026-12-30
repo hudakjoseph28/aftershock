@@ -8,6 +8,7 @@ export type {
   LaunchPlan,
   LaunchPlanRequest,
   LaunchPlanResult,
+  ScenarioInputs,
   OrdinaryBuyerImpact,
   PlanRung,
   PlanSize,
@@ -31,4 +32,13 @@ export { generateBackgroundTape } from "./generator";
 export { compilePlan, compilePlanToSteps, planHash } from "./compiler";
 export { buildCandles, defaultCandleInterval } from "./candles";
 export { runLaunchPlan } from "./runner";
-export { starterPlanById, starterPlans } from "./starters";
+export { starterPlanById, starterPlans, starterBuyQuote, starterDipQuote } from "./starters";
+export {
+  STARTER_BUY_FRACTION,
+  STARTER_DIP_FRACTION,
+} from "./starters";
+export {
+  applyScenarioToPlan,
+  normalizeScenario,
+  quoteThresholdUi,
+} from "./scenario";

@@ -6,10 +6,16 @@ import type {
   PollLiveTokenRequest,
   SubscribeLiveTokenRequest,
 } from "./contract";
-import { atomsToUi, supplyShareBps } from "./amounts";
+import { atomsToUi } from "./amounts";
 import {
+  CORE_SNAPSHOT_CACHE_MS,
+  DEFAULT_CANDLE_INTERVAL_SECONDS,
+  DEFAULT_CANDLE_LIMIT,
   DEFAULT_POLL_INTERVAL_MS,
+  ENRICHMENT_CACHE_MS,
   MIN_POLL_INTERVAL_MS,
+  SAMPLE_CORE_CACHE_MS,
+  SAMPLE_LIVE_MINTS,
 } from "./constants";
 import { LIVE_TOKEN_ENGINE } from "./engine";
 import { fail, ok } from "./errors";
@@ -18,59 +24,44 @@ import { loadPoolState } from "./pool";
 import { loadCandles } from "./candles";
 import { loadHolders } from "./holders";
 import { loadTokenMetadata } from "./metadata";
-import { buildHolderGroups } from "./groups";
 import { loadLaunchEvidence } from "./creator";
 import { loadSuspectedBundles } from "./bundles";
 import { getDbcClient } from "./clients";
 import { loadSolUsd, marketCapUsd, quoteUsdPrice } from "./usd";
+import { readFreshCache, writeCache } from "./cache";
+import { isSampleMint } from "./samples";
+import {
+  applyEnrichment,
+  deferredCreator,
+  deferredHoldersFreshness,
+  fingerprintOf,
+  holderGroupsFromLoad,
+  type LiveEnrichment,
+  type SnapshotBundle,
+} from "./snapshot";
 import type {
-  LiveTokenFreshness,
   LiveTokenLoadValue,
   LiveTokenPollValue,
 } from "./types";
 
-interface SnapshotBundle {
-  snapshot: LiveTokenSnapshot;
-  freshness: LiveTokenFreshness;
-  fingerprint: string;
+const pendingCore = new Map<string, Promise<DrydockResult<SnapshotBundle>>>();
+const pendingEnrichment = new Map<string, Promise<DrydockResult<LiveTokenLoadValue>>>();
+
+function coreCacheKey(req: LoadLiveTokenRequest): string {
+  const interval = req.candleIntervalSeconds ?? DEFAULT_CANDLE_INTERVAL_SECONDS;
+  const limit = req.candleLimit ?? DEFAULT_CANDLE_LIMIT;
+  return `core:v1:${req.address.trim()}:${interval}:${limit}`;
 }
 
-function withCreatorHolding(
-  creator: NonNullable<LiveTokenSnapshot["creator"]>,
-  holders: LiveTokenSnapshot["holders"],
-  holderStatus: string,
-): NonNullable<LiveTokenSnapshot["creator"]> {
-  if (creator.status !== "known" || !creator.wallet) {
-    return { ...creator, holdingStatus: "unknown" };
-  }
-  if (holderStatus === "unknown") {
-    return { ...creator, holdingStatus: "unknown" };
-  }
-  const row = holders.find((holder) => holder.owner === creator.wallet);
-  if (!row) {
-    return { ...creator, holdingStatus: "unknown" };
-  }
-  return {
-    ...creator,
-    holdingAmount: row.amount,
-    holdingStatus: Number(row.amount) > 0 ? "held" : "zero",
-  };
+function enrichmentCacheKey(mint: string): string {
+  return `enrich:v1:${mint}`;
 }
 
-function fingerprintOf(snapshot: LiveTokenSnapshot): string {
-  return [
-    snapshot.pool.poolAddress,
-    snapshot.pool.sqrtPrice,
-    snapshot.pool.quoteReserve,
-    snapshot.pool.baseReserve,
-    snapshot.pool.migrated ? "1" : "0",
-    snapshot.candles.at(-1)?.t ?? "",
-    snapshot.candles.at(-1)?.close ?? "",
-    snapshot.holders.map((row) => `${row.owner}:${row.amount}`).join(","),
-  ].join("|");
+function coreCacheMs(address: string): number {
+  return isSampleMint(address) ? SAMPLE_CORE_CACHE_MS : CORE_SNAPSHOT_CACHE_MS;
 }
 
-async function buildSnapshot(
+async function buildCoreSnapshot(
   req: LoadLiveTokenRequest,
 ): Promise<DrydockResult<SnapshotBundle>> {
   const resolved = await resolveLiveAddress(req.address);
@@ -91,58 +82,16 @@ async function buildSnapshot(
   }
 
   const client = await getDbcClient();
-  const interval = req.candleIntervalSeconds ?? 300;
-  const launch = await loadLaunchEvidence(market);
-  const holderMarket = {
-    ...market,
-    creator: launch.creator.status === "known" ? launch.creator.wallet : undefined,
-  };
-  const [candles, holders, metadata, solUsd, suspectedBundles] = await Promise.all([
+  const interval = req.candleIntervalSeconds ?? DEFAULT_CANDLE_INTERVAL_SECONDS;
+  const [candles, metadata, solUsd] = await Promise.all([
     loadCandles(market, interval, req.candleLimit),
-    loadHolders(holderMarket, loaded.decimals, loaded.supplyAtoms),
     loadTokenMetadata(client, market.mint, market.dbcPoolAddress),
     loadSolUsd(),
-    loadSuspectedBundles(
-      market,
-      launch.sameSlotBuyers,
-      launch.creator.wallet,
-      loaded.decimals,
-    ),
   ]);
 
   const supply = atomsToUi(loaded.supplyAtoms, loaded.decimals);
   const quoteUsd = quoteUsdPrice(loaded.pool.quoteMint, solUsd);
   const capQuote = String(Number(loaded.pool.price) * Number(supply));
-  const holderGroups = buildHolderGroups(
-    holders.holders,
-    holders.inventory,
-    supply,
-  );
-  const primaryBundle = suspectedBundles[0];
-  if (primaryBundle) {
-    holderGroups.push({
-      id: "suspected-bundle",
-      kind: "bundle",
-      label: "Suspected bundle",
-      tokenAmount: primaryBundle.wallets
-        .reduce((sum, wallet) => sum + Number(wallet.amount), 0)
-        .toString(),
-      supplyShareBps: supplyShareBps(
-        primaryBundle.wallets.reduce((sum, wallet) => {
-          const [whole, frac = ""] = wallet.amount.split(".");
-          return (
-            sum +
-            BigInt(whole || "0") * BigInt(10) ** BigInt(loaded.decimals) +
-            BigInt((frac + "0".repeat(loaded.decimals)).slice(0, loaded.decimals) || "0")
-          );
-        }, BigInt(0)),
-        loaded.supplyAtoms,
-      ),
-      walletCount: primaryBundle.walletCount,
-      wallets: primaryBundle.wallets,
-      isPoolInventory: false,
-    });
-  }
   const snapshot: LiveTokenSnapshot = {
     address: req.address.trim(),
     mint: market.mint,
@@ -153,18 +102,13 @@ async function buildSnapshot(
     fetchedAtUnix: Math.floor(Date.now() / 1000),
     pool: loaded.pool,
     candles: candles.candles,
-    holders: holders.holders,
-    holderGroups,
-    creator: withCreatorHolding(
-      launch.creator,
-      holders.holders,
-      holders.freshness.status,
-    ),
-    suspectedBundles,
+    holders: [],
+    holderGroups: [],
+    creator: deferredCreator(market.creator),
+    suspectedBundles: [],
     source: "mainnet",
     quoteKind: "dbc",
-    imageUrl: holders.imageUrl ?? metadata.metadata.imageUrl,
-    totalHolders: holders.totalHolders,
+    imageUrl: metadata.metadata.imageUrl,
     candleIntervalSeconds: interval,
     solUsd,
     quoteUsd,
@@ -176,10 +120,118 @@ async function buildSnapshot(
     freshness: {
       pool: loaded.freshness,
       candles: candles.freshness,
-      holders: holders.freshness,
+      holders: deferredHoldersFreshness(),
       metadata: metadata.freshness,
     },
     fingerprint: fingerprintOf(snapshot),
+  });
+}
+
+function mergeCachedEnrichment(bundle: SnapshotBundle): SnapshotBundle {
+  const cached = readFreshCache<LiveEnrichment>(
+    enrichmentCacheKey(bundle.snapshot.mint),
+    ENRICHMENT_CACHE_MS,
+  );
+  if (!cached) {
+    return bundle;
+  }
+  return applyEnrichment(bundle, cached.value);
+}
+
+async function loadCoreBundle(
+  req: LoadLiveTokenRequest,
+): Promise<DrydockResult<SnapshotBundle>> {
+  const key = coreCacheKey(req);
+  const fresh = readFreshCache<SnapshotBundle>(key, coreCacheMs(req.address));
+  if (fresh) {
+    return ok(mergeCachedEnrichment(fresh.value));
+  }
+
+  const pending = pendingCore.get(key);
+  if (pending) {
+    const built = await pending;
+    return built.ok ? ok(mergeCachedEnrichment(built.value)) : built;
+  }
+
+  const work = (async () => {
+    const built = await buildCoreSnapshot(req);
+    if (built.ok) {
+      writeCache(key, built.value, "mainnet-core");
+    }
+    return built;
+  })().finally(() => pendingCore.delete(key));
+
+  pendingCore.set(key, work);
+  const built = await work;
+  return built.ok ? ok(mergeCachedEnrichment(built.value)) : built;
+}
+
+async function buildEnrichment(
+  req: LoadLiveTokenRequest,
+): Promise<DrydockResult<LiveTokenLoadValue>> {
+  const core = await loadCoreBundle(req);
+  if (!core.ok) {
+    return core;
+  }
+
+  const resolved = await resolveLiveAddress(req.address);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const market = resolved.value;
+
+  let loaded;
+  try {
+    loaded = await loadPoolState(market);
+  } catch (error) {
+    return fail(
+      "unknown-mint",
+      error instanceof Error ? error.message : "Pool state could not be read.",
+      "address",
+    );
+  }
+
+  const launch = await loadLaunchEvidence(market);
+  const holderMarket = {
+    ...market,
+    creator: launch.creator.status === "known" ? launch.creator.wallet : undefined,
+  };
+  const [holders, suspectedBundles] = await Promise.all([
+    loadHolders(holderMarket, loaded.decimals, loaded.supplyAtoms),
+    loadSuspectedBundles(
+      market,
+      launch.sameSlotBuyers,
+      launch.creator.wallet,
+      loaded.decimals,
+    ),
+  ]);
+
+  const enrichment: LiveEnrichment = {
+    mint: market.mint,
+    decimals: loaded.decimals,
+    supplyAtoms: loaded.supplyAtoms.toString(),
+    holders: holders.holders,
+    inventory: holders.inventory,
+    holderGroups: holderGroupsFromLoad(
+      holders.holders,
+      holders.inventory,
+      core.value.snapshot.supply,
+    ),
+    creator: launch.creator,
+    suspectedBundles,
+    imageUrl: holders.imageUrl,
+    totalHolders: holders.totalHolders,
+    holdersFreshness: holders.freshness,
+  };
+  writeCache(enrichmentCacheKey(market.mint), enrichment, "mainnet-enrichment");
+
+  const merged = applyEnrichment(core.value, enrichment);
+  writeCache(coreCacheKey(req), merged, "mainnet-enriched");
+
+  return ok({
+    engine: LIVE_TOKEN_ENGINE,
+    snapshot: merged.snapshot,
+    freshness: merged.freshness,
   });
 }
 
@@ -189,7 +241,7 @@ export async function loadLiveToken(
   if (!req || typeof req.address !== "string") {
     return fail("invalid-request", "address is required", "address");
   }
-  const built = await buildSnapshot(req);
+  const built = await loadCoreBundle(req);
   if (!built.ok) {
     return built;
   }
@@ -198,6 +250,22 @@ export async function loadLiveToken(
     snapshot: built.value.snapshot,
     freshness: built.value.freshness,
   });
+}
+
+export async function enrichLiveToken(
+  req: LoadLiveTokenRequest,
+): Promise<DrydockResult<LiveTokenLoadValue>> {
+  if (!req || typeof req.address !== "string") {
+    return fail("invalid-request", "address is required", "address");
+  }
+  const key = req.address.trim();
+  const pending = pendingEnrichment.get(key);
+  if (pending) {
+    return pending;
+  }
+  const work = buildEnrichment(req).finally(() => pendingEnrichment.delete(key));
+  pendingEnrichment.set(key, work);
+  return work;
 }
 
 function encodeCursor(fingerprint: string, fetchedAtUnix: number): string {
@@ -235,7 +303,7 @@ export async function pollLiveToken(
   if (!req || typeof req.address !== "string") {
     return fail("invalid-request", "address is required", "address");
   }
-  const built = await buildSnapshot({
+  const built = await loadCoreBundle({
     address: req.address,
     candleIntervalSeconds: req.candleIntervalSeconds,
     candleLimit: req.candleLimit,
@@ -290,8 +358,33 @@ export async function subscribeLiveToken(
   });
 }
 
+let sampleWarmupStarted = false;
+
+export function startSampleWarmup(): void {
+  if (sampleWarmupStarted || process.env.LIVE_TOKEN_SKIP_WARMUP === "1") {
+    return;
+  }
+  sampleWarmupStarted = true;
+  void warmSampleLiveTokens();
+}
+
+export async function warmSampleLiveTokens(): Promise<void> {
+  for (const mint of SAMPLE_LIVE_MINTS) {
+    try {
+      await loadLiveToken({
+        address: mint,
+        candleIntervalSeconds: DEFAULT_CANDLE_INTERVAL_SECONDS,
+        candleLimit: DEFAULT_CANDLE_LIMIT,
+      });
+    } catch {
+      // Sample warmup is best-effort and must not invent fallback data.
+    }
+  }
+}
+
 export const liveTokenApi = {
   loadLiveToken,
+  enrichLiveToken,
   pollLiveToken,
   subscribeLiveToken,
 };

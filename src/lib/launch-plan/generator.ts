@@ -1,8 +1,14 @@
 import type { LaunchConfig } from "@/lib/drydock/contract";
-import { formatUiAmount, parseUiAmount } from "@/lib/drydock/amounts";
 import { exponentialGap, mulberry32, pickWeightedIndex } from "./prng";
 import { resolveFlowConfig, shapePreset } from "./shapes";
-import type { BackgroundIntent, FlowConfig } from "./types";
+import {
+  formatQuoteUi,
+  nearInstantBuyBudget,
+  normalizeScenario,
+  overlayScenarioTape,
+  quoteThresholdUi,
+} from "./scenario";
+import type { BackgroundIntent, FlowConfig, ScenarioInputs } from "./types";
 import { BACKGROUND_GROUP_PREFIX } from "./types";
 
 export interface GeneratedTape {
@@ -20,19 +26,22 @@ export interface GeneratedTape {
 export function generateBackgroundTape(
   launch: LaunchConfig,
   flow?: Partial<FlowConfig> & { shape?: FlowConfig["shape"] },
+  scenario?: ScenarioInputs,
 ): GeneratedTape {
   const config = resolveFlowConfig(flow);
   const preset = shapePreset(config);
   const rand = mulberry32(config.seed);
   const horizon = Math.max(1, preset.horizonSeconds);
-  const thresholdUi = Number(
-    formatUiAmount(BigInt(launch.migrationQuoteThreshold), launch.quoteDecimals),
-  );
+  const thresholdUi = quoteThresholdUi(launch);
   const menu = sizeMenu(thresholdUi, preset.sizeScale, launch.quoteDecimals);
+  const overlays = normalizeScenario(scenario);
   const walletCount = Math.max(1, preset.walletCount);
 
   if (preset.targetFills <= 0) {
-    return { config, intents: [] };
+    return {
+      config,
+      intents: overlayScenarioTape(launch, [], overlays, config.seed, horizon),
+    };
   }
 
   const arrivals = drawArrivals(rand, preset.targetFills, horizon, config.shape);
@@ -61,6 +70,10 @@ export function generateBackgroundTape(
     if (config.shape === "early-wallets-trim") {
       side = earlyTrimSide(i, arrivals.length, walletIndex, side);
     }
+    // Keep the climb buy-heavy until the curve has had time to bond.
+    if (config.shape === "near-instant-bond" && tSeconds < horizon * 0.8) {
+      side = "buy";
+    }
 
     if (side === "sell" && inventory[walletIndex] <= 0) {
       side = "buy";
@@ -83,8 +96,35 @@ export function generateBackgroundTape(
     });
   }
 
+  if (config.shape === "near-instant-bond") {
+    scaleNearInstantBuys(intents, launch, nearInstantBuyBudget(launch));
+  }
+
   intents.sort((a, b) => a.tSeconds - b.tSeconds || a.id.localeCompare(b.id));
-  return { config, intents };
+  return {
+    config,
+    intents: overlayScenarioTape(launch, intents, overlays, config.seed, horizon),
+  };
+}
+
+function scaleNearInstantBuys(
+  intents: BackgroundIntent[],
+  launch: LaunchConfig,
+  budget: number,
+): void {
+  const buySum = intents.reduce(
+    (sum, intent) => sum + (intent.side === "buy" ? Number(intent.amountQuote ?? 0) : 0),
+    0,
+  );
+  if (!(buySum > 0) || buySum >= budget) return;
+  const factor = budget / buySum;
+  for (const intent of intents) {
+    if (intent.side !== "buy" || !intent.amountQuote) continue;
+    intent.amountQuote = formatQuoteUi(
+      Number(intent.amountQuote) * factor,
+      launch.quoteDecimals,
+    );
+  }
 }
 
 function drawArrivals(
@@ -210,12 +250,7 @@ function sizeMenu(
       : scale === "large"
         ? [0.008, 0.014, 0.022, 0.035, 0.05]
         : [0.004, 0.008, 0.013, 0.02, 0.032];
-  const amounts = factors.map((factor) =>
-    formatUiAmount(
-      parseUiAmount((unit * factor).toFixed(Math.min(quoteDecimals, 9)), quoteDecimals),
-      quoteDecimals,
-    ),
-  );
+  const amounts = factors.map((factor) => formatQuoteUi(unit * factor, quoteDecimals));
   return { amounts, weights: [8, 6, 4, 2, 1] };
 }
 

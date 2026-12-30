@@ -16,7 +16,15 @@ export {
   type SubscribeLiveTokenRequest,
 } from "./contract";
 export { LIVE_TOKEN_ENGINE } from "./engine";
-export { loadLiveToken, pollLiveToken, subscribeLiveToken, liveTokenApi } from "./load";
+export {
+  loadLiveToken,
+  enrichLiveToken,
+  pollLiveToken,
+  subscribeLiveToken,
+  warmSampleLiveTokens,
+  startSampleWarmup,
+  liveTokenApi,
+} from "./load";
 export { resolveLiveAddress } from "./resolve";
 export type {
   LiveTokenFreshness,
@@ -27,5 +35,7 @@ export type {
 export {
   SAMPLE_LIVE_MINT,
   SAMPLE_LIVE_POOL,
+  SAMPLE_MIGRATED_MINT,
+  SAMPLE_LIVE_MINTS,
   MAINNET_GENESIS_HASH,
 } from "./constants";

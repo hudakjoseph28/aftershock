@@ -46,6 +46,31 @@ export interface FlowConfig {
   maxBackgroundWallets?: number;
 }
 
+/**
+ * Optional labeled overlays on top of a flow shape.
+ * Same seed + shape + scenario + plan + launch = same path.
+ * Omitted fields leave the existing shape tape unchanged.
+ */
+export interface ScenarioInputs {
+  /** Disclosed creator buy at launch, in quote. */
+  creatorInitialBuy?: DecimalAmount;
+  /** Early labeled sniper wallets. `true` uses the default count. */
+  snipers?: boolean | number;
+  /** Early labeled clippers that buy, then sell part of those bags. */
+  clippers?: boolean | number;
+  /** Alias of `clippers`. */
+  earlySellers?: boolean | number;
+  /** Labeled sell cluster after the climb, including after bond. */
+  bondDip?: boolean | number;
+  /** Disclosed creator time-sliced sells. */
+  timeSlicedSells?:
+    | boolean
+    | number
+    | { count?: number; intervalSeconds?: number; bagShareBps?: number };
+  /** Extra labeled buy-wave fills. `true` uses the default count. */
+  buyWave?: boolean | number;
+}
+
 export type PlanTrigger =
   | { type: "launch" }
   | { type: "elapsed-seconds"; seconds: number }
@@ -139,6 +164,7 @@ export interface LaunchPlanRequest {
   launch: LaunchConfig;
   holderGroups?: HolderGroup[];
   flow?: Partial<FlowConfig> & { shape?: FlowShape };
+  scenario?: ScenarioInputs;
   plan?: LaunchPlan;
   ordinaryBuyQuote?: DecimalAmount;
   candleIntervalSeconds?: number;
@@ -150,6 +176,7 @@ export interface LaunchPlanResult {
   fakeMoney: true;
   seed: number;
   shape: FlowShape;
+  scenario: ScenarioInputs;
   planHash: string;
   planName: string;
   candles: Candle[];

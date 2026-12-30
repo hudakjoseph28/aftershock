@@ -31,6 +31,8 @@ export const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 
 export const SAMPLE_LIVE_MINT = "2hLvoft3xug6DCKFoZvdoc3FcVvUn3iFmk7LMg1rBAGS";
 export const SAMPLE_LIVE_POOL = "F7ZRywHp7sAEhRLrjXvuPwVDqwrugoMUAri4nukpSmdc";
+export const SAMPLE_MIGRATED_MINT = "J5HCtfNxMMqijXYsRqWnxp9VDR1gKzG1p3qEBZm3BAGS";
+export const SAMPLE_LIVE_MINTS = [SAMPLE_LIVE_MINT, SAMPLE_MIGRATED_MINT] as const;
 
 export const DEFAULT_CANDLE_INTERVAL_SECONDS = 300;
 export const DEFAULT_CANDLE_LIMIT = 1000;
@@ -42,6 +44,9 @@ export const POOL_CACHE_MS = 5_000;
 export const CANDLE_CACHE_MS = 60_000;
 export const HOLDER_CACHE_MS = 60_000;
 export const METADATA_CACHE_MS = 300_000;
+export const CORE_SNAPSHOT_CACHE_MS = 15_000;
+export const ENRICHMENT_CACHE_MS = 60_000;
+export const SAMPLE_CORE_CACHE_MS = 60_000;
 
 export const GECKO_OHLCV_BASE =
   "https://api.geckoterminal.com/api/v2/networks/solana/pools";

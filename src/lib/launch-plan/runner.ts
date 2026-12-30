@@ -17,6 +17,11 @@ import { buildCandles, defaultCandleInterval } from "./candles";
 import { compilePlan, compilePlanToSteps, planHash, type CompiledClip } from "./compiler";
 import { LAUNCH_PLAN_DISCLAIMER } from "./disclaimer";
 import { generateBackgroundTape } from "./generator";
+import {
+  applyScenarioToPlan,
+  normalizeScenario,
+  publicScenario,
+} from "./scenario";
 import { resolveFlowConfig } from "./shapes";
 import type {
   BackgroundIntent,
@@ -37,8 +42,10 @@ import {
 export function runLaunchPlan(request: LaunchPlanRequest): LaunchPlanResult {
   const launch = request.launch;
   const flow = resolveFlowConfig(request.flow);
-  const tape = generateBackgroundTape(launch, flow);
-  const clips = compilePlan(request.plan);
+  const scenario = normalizeScenario(request.scenario);
+  const plan = applyScenarioToPlan(request.plan, launch, scenario);
+  const tape = generateBackgroundTape(launch, flow, request.scenario);
+  const clips = compilePlan(plan);
   const session = createDesignSession(
     launch,
     request.holderGroups && request.holderGroups.length > 0
@@ -145,8 +152,9 @@ export function runLaunchPlan(request: LaunchPlanRequest): LaunchPlanResult {
     fakeMoney: true,
     seed: flow.seed,
     shape: flow.shape,
-    planHash: planHash(request.plan, flow.seed, flow.shape),
-    planName: request.plan?.name ?? "No disclosed rungs",
+    scenario: publicScenario(scenario),
+    planHash: planHash(plan, flow.seed, flow.shape, publicScenario(scenario)),
+    planName: plan?.name ?? "No disclosed rungs",
     candles: buildCandles(
       fills,
       startUnix,
@@ -163,7 +171,7 @@ export function runLaunchPlan(request: LaunchPlanRequest): LaunchPlanResult {
     ordinaryBuyer,
     untriggeredRungs: untriggered,
     skippedBackground,
-    compiledSteps: compilePlanToSteps(request.plan),
+    compiledSteps: compilePlanToSteps(plan),
     backgroundTape: tape.intents,
     poolAfter: toPoolState(session),
     holderGroupsAfter: session.holders,

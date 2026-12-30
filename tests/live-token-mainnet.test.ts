@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { loadLiveToken, pollLiveToken } from "@/lib/live-token/index";
+import { enrichLiveToken, loadLiveToken, pollLiveToken } from "@/lib/live-token/index";
 import {
   SAMPLE_LIVE_MINT,
   SAMPLE_LIVE_POOL,
+  SAMPLE_MIGRATED_MINT,
 } from "@/lib/live-token/constants";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const DAMM_V1_MINT = "fRfKGCriduzDwSudCwpL7ySCEiboNuryhZDVJtr1a1C";
-const MIGRATED_V2_MINT = "J5HCtfNxMMqijXYsRqWnxp9VDR1gKzG1p3qEBZm3BAGS";
+const MIGRATED_V2_MINT = SAMPLE_MIGRATED_MINT;
 
 async function networkAvailable(): Promise<boolean> {
   try {
@@ -74,25 +75,34 @@ describe("live-token mainnet read", () => {
       }
     }
 
-    assert.equal(snapshot.creator?.status, "known");
+    const enriched = await enrichLiveToken({
+      address: SAMPLE_LIVE_MINT,
+      candleLimit: 5,
+    });
+    assert.equal(enriched.ok, true);
+    if (!enriched.ok) {
+      return;
+    }
+    const full = enriched.value.snapshot;
+    assert.equal(full.creator?.status, "known");
     assert.equal(
-      snapshot.creator?.wallet,
+      full.creator?.wallet,
       "DtfLhjDinSS55ze1eirDuqMTtuhjuktbfcobwvzdpKa2",
     );
-    assert.equal(snapshot.creator?.source, "bags-api");
-    assert.equal(snapshot.creator?.holdingStatus, "zero");
-    assert.equal(snapshot.creator?.holdingAmount, "0");
+    assert.equal(full.creator?.source, "bags-api");
+    assert.equal(full.creator?.holdingStatus, "zero");
+    assert.equal(full.creator?.holdingAmount, "0");
     assert.equal(
-      snapshot.creator?.poolCreator,
+      full.creator?.poolCreator,
       "BAGSB9TpGrZxQbEsrEznv5jXXdwyP6AXerN8aVRiAmcv",
     );
     assert.equal(
-      snapshot.holderGroups.find((group) => group.kind === "dev-bag")?.wallets?.[0]
+      full.holderGroups.find((group) => group.kind === "dev-bag")?.wallets?.[0]
         ?.owner,
       "DtfLhjDinSS55ze1eirDuqMTtuhjuktbfcobwvzdpKa2",
     );
-    assert.equal(Array.isArray(snapshot.suspectedBundles), true);
-    for (const bundle of snapshot.suspectedBundles ?? []) {
+    assert.equal(Array.isArray(full.suspectedBundles), true);
+    for (const bundle of full.suspectedBundles ?? []) {
       assert.equal(bundle.label, "Suspected bundle");
       assert.ok(bundle.evidence.length > 0);
       assert.equal(
@@ -104,7 +114,7 @@ describe("live-token mainnet read", () => {
       );
     }
     assert.equal(
-      snapshot.creator?.evidence.some((line) =>
+      full.creator?.evidence.some((line) =>
         line.includes("FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM"),
       ),
       false,
@@ -157,7 +167,18 @@ describe("live-token mainnet read", () => {
       loaded.value.snapshot.pool.poolAddress,
       loaded.value.snapshot.pool.dammV2PoolAddress,
     );
-    const top = loaded.value.snapshot.holderGroups.find(
+    assert.equal(loaded.value.snapshot.source, "mainnet");
+    assert.ok(loaded.value.snapshot.pool.price.length > 0);
+
+    const enriched = await enrichLiveToken({
+      address: MIGRATED_V2_MINT,
+      candleLimit: 3,
+    });
+    assert.equal(enriched.ok, true);
+    if (!enriched.ok) {
+      return;
+    }
+    const top = enriched.value.snapshot.holderGroups.find(
       (group) => group.kind === "top-holders",
     );
     assert.ok(top);
@@ -169,12 +190,12 @@ describe("live-token mainnet read", () => {
       false,
     );
     assert.equal(
-      loaded.value.snapshot.holderGroups.some(
+      enriched.value.snapshot.holderGroups.some(
         (group) => group.isPoolInventory && group.label === "DAMM vault",
       ),
       true,
     );
-    for (const bundle of loaded.value.snapshot.suspectedBundles ?? []) {
+    for (const bundle of enriched.value.snapshot.suspectedBundles ?? []) {
       assert.equal(
         bundle.wallets.some(
           (wallet) =>

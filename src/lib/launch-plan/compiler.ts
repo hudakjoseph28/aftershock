@@ -53,10 +53,16 @@ export function compilePlanToSteps(plan: LaunchPlan | undefined): ScenarioStep[]
   }));
 }
 
-export function planHash(plan: LaunchPlan | undefined, seed: number, shape: string): string {
+export function planHash(
+  plan: LaunchPlan | undefined,
+  seed: number,
+  shape: string,
+  scenario?: unknown,
+): string {
   const payload = JSON.stringify({
     seed,
     shape,
+    scenario: scenario ?? {},
     name: plan?.name ?? "",
     rungs: plan?.rungs ?? [],
   });
