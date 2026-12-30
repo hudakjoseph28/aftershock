@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { compact, executions, money } from "@/lib/chartData";
 import { num, pct, sol, usdc } from "@/lib/model";
@@ -12,7 +12,6 @@ import {
   positionAtFill,
   sellers,
   devHolding,
-  launches,
   impact,
   colors,
   type Edit,
@@ -22,8 +21,9 @@ import {
 import { engine, Field, useRequest } from "./common";
 import { Chart } from "./Charts";
 import { Count } from "./controls/Direct";
-import { patterns } from "@/lib/planner";
-import { Design, Trader, Wallets, short } from "./Controls";
+
+import { Launch } from "./Launch";
+import { Trader, Wallets, short } from "./Controls";
 
 type Props = {
   s: Settings;
@@ -69,9 +69,9 @@ function Token({
   const bundleWallets = new Set(
     bundles.flatMap(({ group }) => group.wallets?.map((w) => w.owner) ?? []),
   );
-  const bundleCount = bundleWallets.size || (
-    bundles.reduce((n, { group }) => n + group.walletCount, 0)
-  );
+  const bundleCount =
+    bundleWallets.size ||
+    bundles.reduce((n, { group }) => n + group.walletCount, 0);
   const [broken, hide] = useState(false);
   const p = snap.pool,
     cap = +p.price * +snap.supply;
@@ -120,9 +120,18 @@ function Token({
         <Metric
           animated
           label="Dev holding"
-          value={holding === undefined ? "Unknown" : holding > 0 && holding < 0.005 ? "<0.01%" : num(holding, 2) + "%"}
-          note={snap.creator?.holdingStatus === "zero" ? "Dev holds none" : undefined}
-          title={snap.creator?.evidence.join("\n")}
+          value={
+            holding === undefined
+              ? "Unknown"
+              : holding > 0 && holding < 0.005
+                ? "<0.01%"
+                : num(holding, 2) + "%"
+          }
+          note={
+            snap.creator?.holdingStatus === "zero"
+              ? "Dev holds none"
+              : undefined
+          }
         />
         <div title="Excludes the dev and pool inventory">
           <Metric
@@ -137,17 +146,14 @@ function Token({
         </div>
         <Metric
           animated
-          label={snap.suspectedBundles ? "Suspected bundles" : "Bundled wallets"}
+          label="Suspected linked wallets"
           value={
             bundleCount
               ? String(bundleCount)
               : snap.suspectedBundles
                 ? "No evidence found"
-                : "No verified bundle flags"
+                : "Unknown"
           }
-          title={bundles
-            .flatMap(({ data }) => data?.evidence ?? [])
-            .join("\n")}
         />
         <Metric
           label="Curve"
@@ -197,7 +203,10 @@ function Comparison({
             (sales.at(-1)?.elapsed ?? 0) - (sales[0]?.elapsed ?? 0);
           const cap = +r.poolAfter.price * supply;
           const received = r.fills.reduce(
-            (n, a) => (a.side === "sell" && a.stepId !== "background-flow" ? n + +a.amountOut : n),
+            (n, a) =>
+              a.side === "sell" && a.stepId !== "background-flow"
+                ? n + +a.amountOut
+                : n,
             0,
           );
           return (
@@ -227,7 +236,11 @@ function Comparison({
                   />
                 </>
               )}
-              <Metric animated={!!unit && animated} label="Final impact" value={pct(impact(r))} />
+              <Metric
+                animated={!!unit && animated}
+                label="Final impact"
+                value={pct(impact(r))}
+              />
               <Metric
                 animated={animated}
                 label="Final cap"
@@ -246,7 +259,7 @@ function Comparison({
         <small className="comparison-note">
           {flow
             ? flow.label +
-              ": assumed buys only between sliced sells, not observed trading. All at once is unchanged."
+              " enter only between sells. The single sale stays unchanged."
             : samePrice
               ? "Same final price with no new buyers — slicing changes how fast the drop hits and when a stop loss triggers."
               : "Compare the first drop and the total impact. No new buyers enter between sales."}
@@ -268,70 +281,33 @@ function Position({
   unit: string;
   usd: number;
 }) {
+  const { exit, profit, trigger } = positionAtFill(paths[0].result, s);
   return (
-    <details
-      open={s.position}
-      onToggle={(e) => {
-        if (e.currentTarget.open !== s.position)
-          edit({ position: e.currentTarget.open });
-      }}
-    >
-      <summary>Test my position</summary>
-      <div className="fields">
-        <Field
-          label={"Position size · " + unit}
-          value={s.size}
-          onChange={(v) => edit({ size: Math.abs(+v) })}
-        />
-        <Field
-          label="Stop loss (%)"
-          min={-100}
-          max={0}
-          value={s.stop}
-          onChange={(v) => edit({ stop: -Math.min(100, Math.abs(+v)) })}
-        />
-        <Field
-          label="Take profit (%)"
-          value={s.take}
-          onChange={(v) => edit({ take: Math.abs(+v) })}
-        />
+    <div className="position inline">
+      <Field
+        label={"Size · " + unit}
+        value={s.size}
+        onChange={(v) => edit({ size: Math.abs(+v) })}
+      />
+      <div>
+        <small>{trigger ?? "Held to end"} · Est. exit</small>
+        <b>
+          {compact(exit)} {unit}
+        </b>
       </div>
-      {paths.map(({ name, result }, i) => {
-        if (!result.fills.length) return null;
-        const { hit, final, exit, profit, trigger } = positionAtFill(result, s);
-        return (
-          <div key={name} className="position-path">
-            <strong style={{ color: colors[i] }}>{name}</strong>
-            <span>
-              {hit < 0
-                ? "Neither limit triggered"
-                : trigger +
-                  " at step " +
-                  (hit + 1) +
-                  " · Estimated exit " +
-                  compact(exit) +
-                  " " +
-                  unit}
-            </span>
-            <span>
-              {compact(final)} {unit} if held
-            </span>
-            <b>
-              Estimated P&amp;L {compact(profit)} {unit}
-              {usd
-                ? " · " +
-                  (profit < 0 ? "-$" : "$") +
-                  num(Math.abs(profit * usd), 2)
-                : ""}
-            </b>
-          </div>
-        );
-      })}
+      <div>
+        <small>Est. P&amp;L</small>
+        <b className={profit < 0 ? "sell" : "buy"}>
+          {compact(profit)} {unit}{" "}
+          {usd ? " · " + money(profit * usd, true) : ""}
+        </b>
+      </div>
       <small>
-        Entry {s.size} {unit}. Values use the first triggering fill or the final
-        price, before fees and slippage on your trades.
+        Drag stop loss and take profit on the chart.
+        <br />
+        Primary path · before your fees and slippage.
       </small>
-    </details>
+    </div>
   );
 }
 function Trades({ r, unit }: { r: SimulationResult; unit: string }) {
@@ -383,24 +359,33 @@ function Trades({ r, unit }: { r: SimulationResult; unit: string }) {
 }
 
 export function Simulator(props: Props) {
+  return props.snap ? (
+    <TraderDesk {...props} snap={props.snap} />
+  ) : (
+    <Launch {...props} />
+  );
+}
+function TraderDesk(props: Props & { snap: LiveTokenSnapshot }) {
   const { s, snap, data, edit } = props;
   const [expanded, expand] = useState(false),
     [holders, tab] = useState(false),
     [retry, bump] = useState(0);
-  const unit = snap
-    ? snap.pool.quoteMint === sol
+  const unit =
+    snap.pool.quoteMint === sol
       ? "SOL"
       : snap.pool.quoteMint === usdc
         ? "USDC"
-        : "quote"
-    : s.config.quoteAsset;
+        : "quote";
   const usd =
     unit === "SOL" ? Number(snap?.solUsd ?? data.engine.solUsd) || 0 : 0;
-  const supply = +(snap?.supply ?? s.config.totalSupply);
+  const supply = +snap.supply;
   const [frame, setFrame] = useState(300);
-  const runs = plans(s, snap);
-  const { value: paths, error } = useRequest<Path[]>(
-    runs.length ? [runs, snap?.fetchedAtUnix, retry] : null,
+  const runs = plans(
+    s.steps.length ? s : { ...s, patterns: [0, 1, 2, 3] },
+    snap,
+  );
+  const { value: previews, error } = useRequest<Path[]>(
+    runs.length ? [runs, snap.fetchedAtUnix, retry] : null,
     async () => {
       const responses = await Promise.all(
         runs.map(({ scenario }) => engine.runScenario({ scenario })),
@@ -413,23 +398,15 @@ export function Simulator(props: Props) {
       return { ok: true, value };
     },
   );
-  const previewRuns = snap && !s.steps.length ? [0, 1, 2, 3].map((i) => ({ i, run: plans({ ...s, patterns: [i] }, snap)[0] })) : [];
-  const { value: previews } = useRequest<Path[]>(
-    previewRuns.length ? [previewRuns, snap?.fetchedAtUnix, retry] : null,
-    async () => {
-      const responses = await Promise.all(previewRuns.map(({ run }) => engine.runScenario({ scenario: run.scenario })));
-      const value: Path[] = [];
-      for (const [k, response] of responses.entries()) {
-        if (!response.ok) return response;
-        value.push({ name: patterns[previewRuns[k].i], result: response.value.result });
-      }
-      return { ok: true, value };
-    },
+  const paths = useMemo(
+    () =>
+      s.steps.length
+        ? previews
+        : previews && s.patterns.map((i) => previews[i]),
+    [previews, s.patterns, s.steps.length],
   );
-  const r = paths?.[0].result,
-    p = r?.poolAfter;
-  const peak = r ? Math.max(...r.chart.map((x) => +x.price)) : 0;
-  const actor = snap ? sellers(s, snap).actor : undefined;
+  const r = paths?.[0]?.result;
+  const actor = sellers(s, snap).actor;
   const failed = paths?.every((path) => !path.result.fills.length);
   const missing =
     snap &&
@@ -450,49 +427,25 @@ export function Simulator(props: Props) {
           balances are included.
         </p>
       )}
-      <div className="work">
+      <div className={"desk trader" + (s.position ? " tracking" : "")}>
         <button
           className="mobileSettings"
           aria-expanded={expanded}
           onClick={() => expand(!expanded)}
         >
-          {snap
-            ? "Who sells · " + (actor?.label ?? "Choose wallets")
-            : "Launch settings · " + s.config.ticker}{" "}
-          <span>{expanded ? "Close −" : "Edit +"}</span>
+          Who sells · {actor?.label} {expanded ? "−" : "+"}
         </button>
         <aside className={expanded ? "expanded" : ""}>
-          {snap ? (
-            <Trader {...{ snap, s, edit, previews: previews ?? undefined }} />
-          ) : (
-            <Design {...{ s, edit, r }} presets={data.presets} />
-          )}
+          <Trader {...{ snap, s, edit, previews }} />
           <button
-            className="mobileSettings"
-            onClick={() => {
-              expand(false);
-              document
-                .querySelector(".mobileSettings")
-                ?.scrollIntoView({ block: "start" });
-            }}
+            className="positionToggle"
+            aria-pressed={s.position}
+            onClick={() => edit({ position: !s.position })}
           >
-            View chart ↓
+            My position <span>{s.position ? "On" : "Off"}</span>
           </button>
         </aside>
         <div className="results">
-          {!snap && (
-            <div className="scenarios">
-              {launches.map((name, i) => (
-                <button
-                  key={i}
-                  aria-pressed={s.launch === i}
-                  onClick={() => edit({ launch: i })}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-          )}
           {error ? (
             <div role="alert" className="error">
               {error}
@@ -548,7 +501,7 @@ export function Simulator(props: Props) {
                   supply={supply}
                   quoteUsd={usd || undefined}
                   limits={
-                    snap && s.position
+                    r && s.position
                       ? {
                           stop: s.stop,
                           take: s.take,
@@ -558,72 +511,36 @@ export function Simulator(props: Props) {
                   }
                 />
               )}
-              {!failed && r && p && paths && (
-                <>
-                  {!snap && (
-                    <div className="outcome">
-                      <Metric label="Price impact" value={pct(impact(r))} />
-                      <Metric
-                        label="Pool liquidity"
-                        value={compact(+p.quoteReserve) + " " + unit}
-                      />
-                      <Metric
-                        label="Curve progress"
-                        value={
-                          p.migrated
-                            ? "DAMM v2"
-                            : p.curveProgressBps / 100 + "%"
-                        }
-                      />
-                      <Metric
-                        label="Ordinary buyer · before fees"
-                        value={
-                          "1 " +
-                          unit +
-                          " at peak → " +
-                          num(+p.price / peak, 4) +
-                          " " +
-                          unit
-                        }
-                      />
-                    </div>
-                  )}
-                  {(snap || paths.length > 1) && (
-                    <Comparison {...{ paths, unit, supply, usd }} animated={!!snap} />
-                  )}
-                  {snap && r.fills.length > 0 && (
-                    <Position {...{ s, edit, paths, unit, usd }} />
-                  )}
-                </>
+              {s.position && paths && r?.fills.length ? (
+                <Position {...{ s, edit, paths, unit, usd }} />
+              ) : null}
+              {!failed && r && paths && (
+                <Comparison {...{ paths, unit, supply, usd }} animated />
+              )}
+
+              {!runs.length && (
+                <small>Select a holder with an available balance.</small>
               )}
             </>
           )}
-          {snap ? (
-            <>
-              <div className="tabs">
-                <button aria-pressed={!holders} onClick={() => tab(false)}>
-                  Trades
-                </button>
-                <button aria-pressed={holders} onClick={() => tab(true)}>
-                  Holders
-                </button>
-              </div>
-              {holders ? (
-                <Wallets {...{ s, edit, snap }} />
-              ) : r?.fills.length ? (
-                <Trades {...{ r, unit }} />
-              ) : (
-                <small>No completed trades.</small>
-              )}
-            </>
-          ) : (
-            r && (
-              <details>
-                <summary>Trades · {r.fills.length}</summary>
-                <Trades {...{ r, unit }} />
-              </details>
-            )
-          )}
+          <details>
+            <summary>Trades &amp; holders</summary>
+            <div className="tabs">
+              <button aria-pressed={!holders} onClick={() => tab(false)}>
+                Trades
+              </button>
+              <button aria-pressed={holders} onClick={() => tab(true)}>
+                Holders
+              </button>
+            </div>
+            {holders ? (
+              <Wallets {...{ s, edit, snap }} />
+            ) : r?.fills.length ? (
+              <Trades {...{ r, unit }} />
+            ) : (
+              <small>No completed trades.</small>
+            )}
+          </details>{" "}
           <a className="credit" href="https://www.tradingview.com/">
             Charts by TradingView ↗
           </a>

@@ -39,6 +39,7 @@ export function defaults(c: LaunchConfig) {
     take: 50,
     position: false,
     dipBuy: 0,
+    rehearsal: undefined as import("./rehearsal").Draft | undefined,
   };
 }
 export type Settings = ReturnType<typeof defaults>;

@@ -307,7 +307,7 @@ export default function Page() {
               <section className="ticket charcoal">
                 <Pixels dev />
                 <h2>Dev</h2>
-                <p>Plan a healthy launch before it goes live.</p>
+                <p>Rehearse a launch with a disclosed creator plan.</p>
                 <div className="tear" />
                 <button className="action design" onClick={() => go("design")}>
                   Design a launch <ArrowRight size={19} />
@@ -326,7 +326,7 @@ export default function Page() {
         ) : (
           <>
             <div className="toolbar">
-              <h1>{live ? "Live token" : "Launch planner"}</h1>
+              <h1>{live ? "Sell simulator" : "Launch planner"}</h1>
               <span className="pill">Simulated · Not a forecast</span>
               <button onClick={share}>
                 <Link2 size={15} />

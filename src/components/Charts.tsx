@@ -1,4 +1,6 @@
-import {PriceHandle,type PriceMapping} from "./controls/PriceHandle";
+import { launchBars, intervalFor } from "@/lib/rehearsal";
+import { LadderLines, type Ladder, type Axis } from "./Ladder";
+import { PriceHandle, type PriceMapping } from "./controls/PriceHandle";
 import { colors, type Path } from "@/lib/planner";
 import {
   createChart,
@@ -35,7 +37,12 @@ export const range = {
 const color = (bar: Bar) => (bar.close >= bar.open ? up : down);
 
 type ChartProps = {
- limits?:{stop:number;take:number;change:(v:{stop:number}|{take:number})=>void};
+  ladder?: Ladder;
+  limits?: {
+    stop: number;
+    take: number;
+    change: (v: { stop: number } | { take: number }) => void;
+  };
   paths?: Path[];
   live?: LiveTokenSnapshot;
   result?: SimulationResult;
@@ -49,7 +56,9 @@ type ChartProps = {
   intervalSeconds?: number;
   onInterval?: (seconds: number) => void;
 };
-export function Chart({limits,
+export function Chart({
+  limits,
+  ladder,
   live,
   result,
   paths,
@@ -62,22 +71,32 @@ export function Chart({limits,
   onInterval,
 }: ChartProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const mapping=useRef<PriceMapping|null>(null)
-  const showLimits=!!limits
-  const limitRange=useRef({stop:-20,take:50})
-  const rescale=useRef<()=>void>(()=>{})
-  useEffect(()=>{
-    if(limits){
-      limitRange.current={stop:limits.stop,take:limits.take}
-      rescale.current()
+  const mapping = useRef<PriceMapping | null>(null);
+  const showLimits = !!limits;
+  const limitRange = useRef({ stop: -20, take: 50 });
+  const rescale = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (limits) {
+      limitRange.current = { stop: limits.stop, take: limits.take };
+      rescale.current();
     }
-  },[limits])
+  }, [limits]);
   const [cap, setCap] = useState(true);
   const [usd, setUsd] = useState(Boolean(quoteUsd && quoteUsd > 0));
   const [hover, setHover] = useState<Bar>();
-  const pool = result?.poolAfter ?? live!.pool;
+  const axisRef = useRef<Axis | null>(null);
+  const launch = ladder?.result;
+  const revealedRun = useRef<typeof launch>(undefined);
+  const cursor = ladder?.cursor ?? 0;
+  const levels = JSON.stringify(
+    ladder?.rungs.flatMap((r) =>
+      "marketCapQuote" in r.trigger ? [+r.trigger.marketCapQuote] : [],
+    ) ?? [],
+  );
+  const drawReplay = useRef<(n: number) => void>(() => {});
+  const pool = launch?.poolAfter ?? result?.poolAfter ?? live!.pool;
   const fx = usd && quoteUsd && quoteUsd > 0 ? quoteUsd : 1;
-  const pricedInUsd = fx !== 1;
+  const pricedInUsd = Boolean(usd && quoteUsd && quoteUsd > 0);
   const multiplier = (cap ? supply : 1) * fx;
 
   const candles = live?.candles;
@@ -87,6 +106,7 @@ export function Chart({limits,
   );
   const native = live?.candleIntervalSeconds ?? (live ? 300 : 0);
   const bars = useMemo(() => {
+    if (launch) return launchBars(launch, launch.fills.length);
     const rows = [...feed];
     const last = rows.at(-1);
     if (result) {
@@ -95,8 +115,8 @@ export function Chart({limits,
       );
     }
     return rows;
-  }, [feed, result, live?.pool.migrated]);
-  const current = hover ?? bars.at(-1);
+  }, [feed, result, live?.pool.migrated, launch]);
+  const current = hover ?? (launch ? launchBars(launch, cursor) : bars).at(-1);
   const delta = current ? current.close - current.open : 0;
   const displayUnit = pricedInUsd ? "USD" : unit;
   useEffect(() => {
@@ -105,6 +125,7 @@ export function Chart({limits,
   useEffect(() => {
     setHover(undefined);
     const element = ref.current!;
+    let displayed = bars;
     const axis = (n: number) => money(Math.max(0, n), pricedInUsd);
     const chart = createChart(element, {
       autoSize: true,
@@ -128,20 +149,23 @@ export function Chart({limits,
         barSpacing: 15,
         rightOffset: Math.max(2, Math.round(element.clientWidth / 90)),
         tickMarkFormatter: (t: unknown) =>
-          new Date(Number(t) * 1000)
+          new Date((Number(t) - (launch?.chart[0].t ?? 0)) * 1000)
             .toISOString()
-            .slice(11, (native && native < 60) || result ? 19 : 16),
-        secondsVisible: Boolean((native && native < 60) || result),
+            .slice(11, (native && native < 60) || result || launch ? 19 : 16),
+        secondsVisible: Boolean((native && native < 60) || result || launch),
         borderColor: "#1f212c",
       },
       rightPriceScale: {
         borderVisible: false,
-        scaleMargins: { top: 0.17, bottom: 0.32 },
+        entireTextOnly: showLimits,
+        scaleMargins: launch
+          ? { top: 0.15, bottom: 0.22 }
+          : { top: showLimits ? 0.2 : 0.17, bottom: 0.32 },
       },
       localization: {
         priceFormatter: axis,
         tickmarksPriceFormatter: (ticks: number[]) => {
-          const pill = (bars.at(-1)?.close ?? +pool.price) * multiplier;
+          const pill = (displayed.at(-1)?.close ?? +pool.price) * multiplier;
           const clearance =
             ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) * 0.53 : 0;
           return ticks.map((n) =>
@@ -156,18 +180,54 @@ export function Chart({limits,
         10 ** (Math.floor(Math.log10(+pool.price * multiplier || 1)) - 5),
       formatter: axis,
     };
-    const entry=Number(result?.chart[0].price)*multiplier
-    const priceAt=(percent:number)=>entry*(1+percent/100)
-    const extent={min:Math.min(-40,limitRange.current.stop),max:Math.max(60,limitRange.current.take)}
+    const entry =
+      Number((launch ?? result)?.chart[0].price ?? pool.price) * multiplier;
+    const bounds: number[] = JSON.parse(levels);
+    const capScale = multiplier / supply;
+    const floor = Math.min(
+      entry,
+      ...bounds.map((n) => n * capScale),
+      ...bars.map((b) => b.low * multiplier),
+    );
+    const ceiling = Math.max(
+      entry,
+      ...bounds.map((n) => n * capScale),
+      ...bars.map((b) => b.high * multiplier),
+    );
+    const padding = Math.max(entry * 0.1, (ceiling - floor) * 0.04);
+    const priceAt = (percent: number) => entry * (1 + percent / 100);
+    const extent = {
+      min: Math.min(-40, limitRange.current.stop),
+      max: Math.max(60, limitRange.current.take),
+    };
     const series = chart.addSeries(CandlestickSeries, {
-      ...(showLimits?{autoscaleInfoProvider:(original:()=>import("lightweight-charts").AutoscaleInfo|null)=>{
-        const info=original()
-        if(info?.priceRange){
-          info.priceRange.minValue=Math.min(info.priceRange.minValue,priceAt(extent.min))
-          info.priceRange.maxValue=Math.max(info.priceRange.maxValue,priceAt(extent.max))
-        }
-        return info
-      }}:{}),
+      ...(showLimits || launch
+        ? {
+            autoscaleInfoProvider: (
+              original: () => import("lightweight-charts").AutoscaleInfo | null,
+            ) => {
+              if (launch)
+                return {
+                  priceRange: {
+                    minValue: floor - padding,
+                    maxValue: ceiling + padding,
+                  },
+                };
+              const info = original();
+              if (info?.priceRange) {
+                info.priceRange.minValue = Math.min(
+                  info.priceRange.minValue,
+                  priceAt(extent.min),
+                );
+                info.priceRange.maxValue = Math.max(
+                  info.priceRange.maxValue,
+                  priceAt(extent.max),
+                );
+              }
+              return info;
+            },
+          }
+        : {}),
       upColor: up,
       downColor: down,
       borderVisible: false,
@@ -186,22 +246,81 @@ export function Chart({limits,
     volume
       .priceScale()
       .applyOptions({ scaleMargins: { top: 0.81, bottom: 0 } });
-    series.setData(
-      bars.map((b) => ({
+    const start = launch?.chart[0].t ?? 0;
+    const horizon = launch ? launch.candles.at(-1)!.t - start : 0;
+    const interval = launch ? intervalFor(launch) : 1;
+    const slots = Math.floor(horizon / interval) + 1;
+
+    let byTime = new Map<number, Bar>();
+    let trades: Bar[] = [];
+    function renderBars(rows: Bar[]) {
+      displayed = rows;
+      trades = rows.filter((b) => b.fill);
+      byTime = new Map(rows.map((b) => [b.t, b]));
+      const values = rows.map((b) => ({
         time: utc(b.t),
         open: b.open * multiplier,
         high: b.high * multiplier,
         low: b.low * multiplier,
         close: b.close * multiplier,
-      })),
-    );
-    volume.setData(
-      bars.map((b) => ({
-        time: utc(b.t),
-        value: b.volume,
-        color: color(b) + "88",
-      })),
-    );
+      }));
+      const lookup = new Map(values.map((v) => [v.time, v]));
+      // Empty time buckets reserve space only. They never create OHLC values.
+      series.setData(
+        launch
+          ? Array.from({ length: slots }, (_, i) => {
+              const time = utc(start + i * interval);
+              return lookup.get(time) ?? { time };
+            })
+          : values,
+      );
+      volume.setData(
+        rows.map((b) => ({
+          time: utc(b.t),
+          value: b.volume,
+          color: color(b) + "88",
+        })),
+      );
+    }
+    renderBars(bars);
+    if (launch) {
+      const scale = chart.timeScale();
+      axisRef.current = {
+        xAt: (n) =>
+          Number(
+            scale.logicalToCoordinate(
+              Math.min(
+                slots - 1,
+                n / interval,
+              ) as import("lightweight-charts").Logical,
+            ),
+          ),
+        timeAt: (x) => {
+          const n = Math.max(
+            0,
+            Math.min(
+              horizon,
+              Math.round(Number(scale.coordinateToLogical(x)) * interval),
+            ),
+          );
+          const bond = launch.timeToBondSeconds;
+          return bond !== null && Math.abs(n - bond) < interval ? bond : n;
+        },
+        fromY: (y) => Number(series.coordinateToPrice(y)) / capScale,
+      };
+      drawReplay.current = (n) => {
+        renderBars(launchBars(launch, n));
+        setHover(undefined);
+      };
+      if (!bars.length) {
+        const refLine = chart.addSeries(LineSeries, {
+          priceFormat: format,
+          lineVisible: false,
+          color: "#aa9aba",
+        });
+        refLine.setData([{ time: utc(launch.chart[0].t), value: entry }]);
+      }
+    }
     if (!bars.length && result) {
       const level = chart.addSeries(LineSeries, {
         priceFormat: format,
@@ -217,11 +336,11 @@ export function Chart({limits,
         },
       ]);
     }
-    const byTime = new Map(bars.map((b) => [b.t, b]));
+
     chart.subscribeCrosshairMove((e) =>
       setHover(e.time ? byTime.get(+e.time) : undefined),
     );
-    const trades = bars.filter((b) => b.fill);
+
     const anchor = feed?.at(-1)?.t ?? result?.chart[0].t ?? 0;
     const pathsData =
       paths?.slice(1).map(({ result: r }) => {
@@ -239,9 +358,10 @@ export function Chart({limits,
       ...pathsData.map((data) => data.at(-1)?.t ?? 0),
     );
     pathsData.forEach((data, i) => {
-      const points = data
-        .filter((b) => b.fill?.side === "sell")
-        .map((b) => ({ time: utc(b.t), value: b.close * multiplier }));
+      const points = data.map((b) => ({
+        time: utc(b.t),
+        value: b.close * multiplier,
+      }));
       const first = points[0],
         last = points.at(-1);
       if (!first || !last) return;
@@ -263,23 +383,47 @@ export function Chart({limits,
         .setData(points);
     });
     const scale = chart.timeScale();
-    const handles=element.parentElement!.querySelectorAll<HTMLElement>("[data-limit]")
-    function align(){
-      handles.forEach(h=>{const y=series.priceToCoordinate(priceAt(Number(h.dataset.limit)));if(y!==null)h.style.top=y+"px"})
+    const handles =
+      element.parentElement!.querySelectorAll<HTMLElement>("[data-limit]");
+    function align() {
+      element
+        .parentElement!.querySelectorAll<HTMLElement>("[data-seconds]")
+        .forEach((h) => {
+          if (axisRef.current)
+            h.style.left =
+              axisRef.current.xAt(Number(h.dataset.seconds)) + "px";
+        });
+      element
+        .parentElement!.querySelectorAll<HTMLElement>("[data-cap]")
+        .forEach((h) => {
+          const y = series.priceToCoordinate(Number(h.dataset.cap) * capScale);
+          h.style.visibility =
+            y === null || y < 0 || y > element.clientHeight - 22
+              ? "hidden"
+              : "visible";
+          if (y !== null) h.style.top = y + "px";
+        });
+      handles.forEach((h) => {
+        const y = series.priceToCoordinate(priceAt(Number(h.dataset.limit)));
+        if (y !== null) h.style.top = y + "px";
+      });
     }
-    if(showLimits){
-      mapping.current={toY:p=>Number(series.priceToCoordinate(priceAt(p))),fromY:y=>100*(Number(series.coordinateToPrice(y))/entry-1)}
-      rescale.current=()=>{
-        const {stop,take}=limitRange.current
-        if(stop<extent.min||take>extent.max){
-          extent.min=Math.min(stop,extent.min)
-          extent.max=Math.max(take,extent.max)
-          series.applyOptions({priceFormat:format})
+    if (showLimits) {
+      mapping.current = {
+        toY: (p) => Number(series.priceToCoordinate(priceAt(p))),
+        fromY: (y) => 100 * (Number(series.coordinateToPrice(y)) / entry - 1),
+      };
+      rescale.current = () => {
+        const { stop, take } = limitRange.current;
+        if (stop < extent.min || take > extent.max) {
+          extent.min = Math.min(stop, extent.min);
+          extent.max = Math.max(take, extent.max);
+          series.applyOptions({ priceFormat: format });
         }
-        align()
-      }
+        align();
+      };
     }
-    let revealed=false
+    let revealed = false;
     const view: IPrimitivePaneView = {
       renderer: () => ({
         draw(target) {
@@ -287,18 +431,54 @@ export function Chart({limits,
             const xAt = (t: number) => scale.timeToCoordinate(utc(t));
             const yAt = (p: number) => series.priceToCoordinate(p);
             c.save();
-            if(showLimits)align()
+            if (showLimits || launch) align();
+            const bond = launch?.timeToBondSeconds;
+            const migration =
+              launch && bond != null
+                ? displayed.find((b) => (b.elapsed ?? -1) >= bond)
+                : trades.find((b) => b.migration);
+            if (migration) {
+              const x = xAt(migration.t);
+              if (x !== null) {
+                c.save();
+                c.setLineDash([2, 4]);
+                c.strokeStyle = "#ffad58";
+                c.beginPath();
+                c.moveTo(x, 0);
+                c.lineTo(x, mediaSize.height);
+                c.stroke();
+                c.fillStyle = "#ffad58";
+                c.fillText("Bond", x + 4, 12);
+                c.restore();
+              }
+            }
             const first = trades[0];
             if (first && feed?.length) {
               const x = xAt(first.t),
                 prev = xAt(bars[bars.length - trades.length - 1].t);
               if (x !== null && prev !== null) {
                 const boundary = (x + prev) / 2;
-                if(!revealed&&!showLimits&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
-                  revealed=true
-                  element.animate([{clipPath:"inset(0 "+Math.max(0,element.clientWidth-boundary)+"px 0 0)"},{clipPath:"inset(0 0 0 0)"}],{duration:430,easing:"ease-out"})
+                if (
+                  !revealed &&
+                  !showLimits &&
+                  !matchMedia("(prefers-reduced-motion: reduce)").matches
+                ) {
+                  revealed = true;
+                  element.animate(
+                    [
+                      {
+                        clipPath:
+                          "inset(0 " +
+                          Math.max(0, element.clientWidth - boundary) +
+                          "px 0 0)",
+                      },
+                      { clipPath: "inset(0 0 0 0)" },
+                    ],
+                    { duration: 430, easing: "ease-out" },
+                  );
                 }
-                c.shadowBlur=8;c.shadowColor="#b37cff"
+                c.shadowBlur = 8;
+                c.shadowColor = "#b37cff";
                 c.setLineDash([4, 4]);
                 c.strokeStyle = "#859bff99";
                 c.beginPath();
@@ -306,7 +486,8 @@ export function Chart({limits,
                 c.lineTo(boundary, mediaSize.height);
                 c.stroke();
                 c.setLineDash([]);
-                c.shadowBlur=0;c.fillStyle = "#bd9aff";
+                c.shadowBlur = 0;
+                c.fillStyle = "#bd9aff";
                 c.font = "11px Geist";
                 c.fillText(
                   "Simulated",
@@ -329,7 +510,7 @@ export function Chart({limits,
               c.fillStyle = "white";
               c.fillText(text, x, y + 0.5);
             }
-            for (const b of trades) {
+            for (const [i, b] of trades.entries()) {
               const buy = b.fill!.side === "buy",
                 x = xAt(b.t),
                 y = yAt((buy ? b.low : b.high) * multiplier);
@@ -339,11 +520,18 @@ export function Chart({limits,
                 result?.holderGroupsAfter.some(
                   (g) => g.id === b.fill!.actorGroupId && g.kind === "dev-bag",
                 );
+              if (
+                launch &&
+                !dev &&
+                i % Math.max(1, Math.ceil(trades.length / 9)) !== 0 &&
+                i !== trades.length - 1
+              )
+                continue;
               bubble(
                 x,
                 y + (buy ? 14 : -14),
-                dev && buy ? "DB" : buy ? "B" : "S",
-                buy ? up : down,
+                dev ? "D" : buy ? "B" : "S",
+                dev ? "#9a64fb" : buy ? up : down,
               );
               const high = yAt(b.high * multiplier);
               if (b.migration && high !== null)
@@ -355,7 +543,18 @@ export function Chart({limits,
       }),
     };
     series.attachPrimitive({ paneViews: () => [view] });
-    if (result && trades.length) {
+    if (launch) {
+      scale.setVisibleLogicalRange({ from: -2, to: slots + 3 });
+      if (
+        !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+        revealedRun.current !== launch
+      )
+        element.animate(
+          [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0)" }],
+          { duration: 410, easing: "ease-out" },
+        );
+      revealedRun.current = launch;
+    } else if (result && trades.length) {
       const width = scale.width() || element.clientWidth - 80;
       const spaces = new Set([...trades, ...pathsData.flat()].map((b) => b.t))
         .size;
@@ -371,8 +570,18 @@ export function Chart({limits,
     } else {
       chart.timeScale().fitContent();
     }
-    return () => {mapping.current=null;rescale.current=()=>{};chart.remove()};
-  }, [showLimits,
+    return () => {
+      drawReplay.current = () => {};
+      axisRef.current = null;
+      mapping.current = null;
+      rescale.current = () => {};
+      chart.remove();
+    };
+  }, [
+    showLimits,
+    launch,
+    levels,
+    supply,
     bars,
     multiplier,
     paths,
@@ -384,6 +593,9 @@ export function Chart({limits,
     feed,
     pricedInUsd,
   ]);
+  useEffect(() => {
+    drawReplay.current(cursor);
+  }, [launch, cursor, multiplier, levels, supply]);
   return (
     <div className="terminal">
       <div className="chart-tools">
@@ -429,7 +641,9 @@ export function Chart({limits,
         {current ? (
           <>
             <span>
-              {current.fill ? "Sim +" + current.elapsed + "s" : "History"}
+              {current.fill
+                ? "Sim +" + num(current.elapsed ?? 0, 1) + "s"
+                : "History"}
             </span>
             {(["open", "high", "low", "close"] as const).map((k) => (
               <span key={k}>
@@ -460,10 +674,46 @@ export function Chart({limits,
       </div>
       <div className="graph">
         <div ref={ref} />
-        {limits&&<>
-        <PriceHandle label="Stop loss" value={limits.stop} min={-100} max={0} mapping={mapping} onChange={stop=>limits.change({stop})}/>
-        <PriceHandle label="Take profit" value={limits.take} min={0} max={Math.max(500,limits.take)} mapping={mapping} onChange={take=>limits.change({take})}/>
-        </>}
+        {ladder && (
+          <LadderLines
+            ladder={ladder}
+            axis={axisRef}
+            unit={displayUnit}
+            fx={fx}
+          />
+        )}
+        {ladder?.place && (
+          <button
+            className="place"
+            aria-label="Place market cap rung"
+            onClick={(e) => {
+              const n = axisRef.current?.fromY(
+                e.clientY - e.currentTarget.getBoundingClientRect().top,
+              );
+              if (n && n > 0) ladder.place?.(n);
+            }}
+          />
+        )}
+        {limits && (
+          <>
+            <PriceHandle
+              label="Stop loss"
+              value={limits.stop}
+              min={-100}
+              max={0}
+              mapping={mapping}
+              onChange={(stop) => limits.change({ stop })}
+            />
+            <PriceHandle
+              label="Take profit"
+              value={limits.take}
+              min={0}
+              max={Math.max(500, limits.take)}
+              mapping={mapping}
+              onChange={(take) => limits.change({ take })}
+            />
+          </>
+        )}
       </div>
       {result?.fills.some((f) => f.side === "off-chart") && (
         <div className="chart-note">
