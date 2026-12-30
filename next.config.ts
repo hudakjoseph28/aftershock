@@ -11,6 +11,7 @@ const nodeExternals = [
 ];
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   serverExternalPackages: [
     "@electric-sql/pglite",
     "pg",

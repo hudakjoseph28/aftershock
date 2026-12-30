@@ -1,0 +1,52 @@
+:host {
+  all: initial;
+}
+section {
+  position: fixed;
+  top: min(12vh, 92px);
+  right: 22px;
+  z-index: 2147483647;
+  width: min(332px, calc(100vw - 28px));
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid #ffffff21;
+  background: #121118;
+  color: #f6f2eb;
+  box-shadow: 0 20px 85px #000b;
+  font: 600 16px system-ui;
+}
+header {
+  background: linear-gradient(105deg, #302047, #17141e 80%);
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  padding: 0 16px;
+  white-space: pre;
+}
+header:active {
+  cursor: grabbing;
+}
+button {
+  background: none;
+  border: 0;
+  color: inherit;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 6px;
+}
+iframe {
+  border: none;
+  width: 100%;
+  height: min(595px, calc(86vh - 52px));
+  display: block;
+}
+iframe[hidden] {
+  display: none;
+}
+.small {
+  width: 168px;
+}
