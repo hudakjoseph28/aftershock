@@ -1,0 +1,478 @@
+import type {
+  CompareExitPathsRequest,
+  CompareExitPathsResponse,
+  DrydockEngine,
+  DrydockResult,
+  EngineErrorCode,
+  ExitPathSummary,
+  GetEngineInfoRequest,
+  GetEngineInfoResponse,
+  HolderGroup,
+  ImpactPreviewRequest,
+  ImpactPreviewResponse,
+  ImpactPreviewRow,
+  LaunchConfig,
+  ListPresetsRequest,
+  ListPresetsResponse,
+  LiveTokenSnapshot,
+  LiveTokenSubscription,
+  LoadLiveTokenRequest,
+  LoadLiveTokenResponse,
+  PollLiveTokenRequest,
+  PollLiveTokenResponse,
+  QuoteTradeRequest,
+  QuoteTradeResponse,
+  RunScenarioRequest,
+  RunScenarioResponse,
+  Scenario,
+  SubscribeLiveTokenRequest,
+} from "./contract";
+import { formatUiAmount, parseUiAmount } from "./amounts";
+import { loadLiveSession, pollLiveDisplay, subscribeLiveDisplay } from "./live";
+import { loadSolUsd } from "@/lib/live-token/usd";
+import { LAUNCH_PRESETS } from "./presets";
+import { engineMeta, errorMessage, fail, ok } from "./result";
+import { runScenarioSession } from "./scenario";
+import {
+  advanceClock,
+  chartPoint,
+  cloneHolders,
+  cloneSession,
+  createDesignSession,
+  currentPrice,
+  executeOffChart,
+  executeTrade,
+  seedDesignCurveFromHolders,
+  toPoolState,
+  type SimSession,
+} from "./session";
+
+function codedError(error: unknown): {
+  code: EngineErrorCode;
+  message: string;
+  field?: string;
+} {
+  const message = errorMessage(error);
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String((error as { code: string }).code)
+      : "";
+  if (
+    code === "invalid-request" ||
+    code === "unknown-preset" ||
+    code === "unknown-mint" ||
+    code === "not-dbc" ||
+    code === "unsupported-trigger" ||
+    code === "step-limit" ||
+    code === "insufficient-balance" ||
+    code === "curve-complete"
+  ) {
+    return { code, message };
+  }
+  if (message.includes("insufficient-balance")) {
+    return { code: "insufficient-balance", message: "insufficient balance" };
+  }
+  if (/completed|curve complete/i.test(message)) {
+    return { code: "curve-complete", message };
+  }
+  return { code: "invalid-request", message };
+}
+
+function requireLaunch(launch: LaunchConfig | undefined): LaunchConfig {
+  if (!launch) {
+    throw Object.assign(new Error("launch is required in design mode"), {
+      code: "invalid-request",
+      field: "launch",
+    });
+  }
+  if (
+    !launch.feeSchedule ||
+    !launch.curve ||
+    !launch.sqrtStartPrice ||
+    !launch.migrationQuoteThreshold
+  ) {
+    throw Object.assign(new Error("design mode needs a full LaunchConfig"), {
+      code: "invalid-request",
+      field: "launch",
+    });
+  }
+  return launch;
+}
+
+async function sessionForMode(
+  params: {
+    mode: "design" | "live";
+    launch?: LaunchConfig;
+    liveAddress?: string;
+    holderGroups?: HolderGroup[];
+    clockStartUnix?: number;
+    steps?: Scenario["steps"];
+  },
+): Promise<SimSession> {
+  let session: SimSession;
+  if (params.mode === "design") {
+    const launch = requireLaunch(params.launch);
+    session = createDesignSession(
+      launch,
+      params.holderGroups ?? [],
+      params.clockStartUnix,
+    );
+    seedDesignCurveFromHolders(session);
+  } else {
+    if (!params.liveAddress) {
+      throw Object.assign(new Error("liveAddress is required in live mode"), {
+        code: "invalid-request",
+        field: "liveAddress",
+      });
+    }
+    const live = await loadLiveSession(params.liveAddress);
+    session = cloneSession(live.session);
+    if (params.holderGroups && params.holderGroups.length > 0) {
+      session.holders = cloneHolders(params.holderGroups);
+    }
+  }
+  if (params.steps && params.steps.length > 0) {
+    const replayed = runScenarioSession(session, {
+      mode: params.mode,
+      launch: params.launch,
+      liveAddress: params.liveAddress,
+      holderGroups: session.holders,
+      steps: params.steps,
+    });
+    return replayed.session;
+  }
+  return session;
+}
+
+function ensureGroup(
+  session: SimSession,
+  id: string,
+  label = id,
+): HolderGroup {
+  let group = session.holders.find((item) => item.id === id);
+  if (!group) {
+    group = {
+      id,
+      kind: "custom",
+      label,
+      tokenAmount: "0",
+      supplyShareBps: 0,
+      walletCount: 1,
+      isPoolInventory: false,
+    };
+    session.holders.push(group);
+  }
+  return group;
+}
+
+function quoteActor(session: SimSession, side: "buy" | "sell"): string {
+  const id = "quote-actor";
+  const group = ensureGroup(session, id, "Quote actor");
+  if (side === "sell") {
+    group.tokenAmount = formatUiAmount(
+      session.totalSupplyAtoms,
+      session.baseDecimals,
+    );
+  }
+  return id;
+}
+
+export class DbcDrydockEngine implements DrydockEngine {
+  async getEngineInfo(
+    req?: GetEngineInfoRequest,
+  ): Promise<DrydockResult<GetEngineInfoResponse>> {
+    void req;
+    const solUsd = await loadSolUsd();
+    return ok({ engine: { ...engineMeta(), solUsd } });
+  }
+
+  async listPresets(
+    req?: ListPresetsRequest,
+  ): Promise<DrydockResult<ListPresetsResponse>> {
+    const presets = req?.role
+      ? LAUNCH_PRESETS.filter((preset) => preset.role === req.role)
+      : LAUNCH_PRESETS;
+    const solUsd = await loadSolUsd();
+    return ok({ engine: { ...engineMeta(), solUsd }, presets });
+  }
+
+  async quoteTrade(
+    req: QuoteTradeRequest,
+  ): Promise<DrydockResult<QuoteTradeResponse>> {
+    try {
+      const session = await sessionForMode(req);
+      if (req.elapsedSeconds) {
+        advanceClock(session, req.elapsedSeconds);
+      }
+      const actor = quoteActor(session, req.side);
+      const fill = executeTrade(
+        session,
+        actor,
+        req.side,
+        req.amountQuote,
+        req.amountBase,
+      );
+      return ok({
+        engine: engineMeta(session.approximateDynamicFee),
+        side: req.side,
+        amountIn: fill.amountIn,
+        amountOut: fill.amountOut,
+        feeQuote: fill.feeQuote,
+        feeBps: fill.feeBps,
+        priceImpact: fill.priceImpact,
+        poolAfter: toPoolState(session),
+        ...(fill.note ? { note: fill.note } : {}),
+      });
+    } catch (error) {
+      const mapped = codedError(error);
+      return fail(mapped.code, mapped.message, mapped.field);
+    }
+  }
+
+  async runScenario(
+    req: RunScenarioRequest,
+  ): Promise<DrydockResult<RunScenarioResponse>> {
+    try {
+      const scenario: Scenario = req.scenario;
+      if (!scenario) {
+        return fail("invalid-request", "scenario is required", "scenario");
+      }
+      const session = await sessionForMode({
+        mode: scenario.mode,
+        launch: scenario.launch,
+        liveAddress: scenario.liveAddress,
+        holderGroups: scenario.holderGroups,
+        clockStartUnix: scenario.clockStartUnix,
+      });
+      const ran = runScenarioSession(session, scenario);
+      const result = ran.result;
+      return ok({
+        engine: result.engine,
+        result,
+      });
+    } catch (error) {
+      const mapped = codedError(error);
+      return fail(mapped.code, mapped.message, mapped.field);
+    }
+  }
+
+  async loadLiveToken(
+    req: LoadLiveTokenRequest,
+  ): Promise<DrydockResult<LoadLiveTokenResponse>> {
+    try {
+      if (!req.address) {
+        return fail("invalid-request", "address is required", "address");
+      }
+      const live = await loadLiveSession(
+        req.address,
+        req.candleIntervalSeconds ?? 300,
+        req.candleLimit ?? 1000,
+      );
+      return ok({
+        engine: engineMeta(live.session.approximateDynamicFee),
+        snapshot: live.snapshot,
+      });
+    } catch (error) {
+      const mapped = codedError(error);
+      return fail(
+        mapped.code === "invalid-request" && /invalid address/i.test(mapped.message)
+          ? "invalid-request"
+          : mapped.code,
+        mapped.message,
+        "address",
+      );
+    }
+  }
+
+  async pollLiveToken(
+    req: PollLiveTokenRequest,
+  ): Promise<DrydockResult<PollLiveTokenResponse>> {
+    try {
+      if (!req.address) {
+        return fail("invalid-request", "address is required", "address");
+      }
+      const polled = await pollLiveDisplay(req);
+      if (!polled.ok) return polled;
+      return ok({
+        engine: engineMeta(),
+        snapshot: polled.value.snapshot,
+        cursor: polled.value.cursor,
+        changed: polled.value.changed,
+      });
+    } catch (error) {
+      const mapped = codedError(error);
+      return fail(mapped.code, mapped.message, "address");
+    }
+  }
+
+  async subscribeLiveToken(
+    req: SubscribeLiveTokenRequest,
+    onSnapshot: (snapshot: LiveTokenSnapshot) => void,
+  ): Promise<DrydockResult<LiveTokenSubscription>> {
+    try {
+      if (!req.address) {
+        return fail("invalid-request", "address is required", "address");
+      }
+      return subscribeLiveDisplay(req, onSnapshot);
+    } catch (error) {
+      const mapped = codedError(error);
+      return fail(mapped.code, mapped.message, "address");
+    }
+  }
+
+  async impactPreview(
+    req: ImpactPreviewRequest,
+  ): Promise<DrydockResult<ImpactPreviewResponse>> {
+    try {
+      const session = await sessionForMode(req);
+      const sellerGroupId = req.sellerGroupId ?? "dev-bag";
+      const seller = session.holders.find((group) => group.id === sellerGroupId);
+      const shares = req.supplyShareBpsList ?? [100, 300, 500, 1000];
+      const rows: ImpactPreviewRow[] = [];
+      for (const supplyShareBps of shares) {
+        const tokenAtoms =
+          (session.totalSupplyAtoms * BigInt(supplyShareBps)) / BigInt(10_000);
+        const bag = seller
+          ? parseUiAmount(seller.tokenAmount, session.baseDecimals)
+          : BigInt(0);
+        if (!seller || bag < tokenAtoms || tokenAtoms === BigInt(0)) {
+          const price = currentPrice(session);
+          rows.push({
+            supplyShareBps,
+            tokenAmount: formatUiAmount(tokenAtoms, session.baseDecimals),
+            quoteOut: "0",
+            feeQuote: "0",
+            priceImpact: {
+              priceBefore: price,
+              priceAfter: price,
+              impactBps: 0,
+              quoteDelta: "0",
+              baseDelta: "0",
+            },
+          });
+          continue;
+        }
+        const clone = cloneSession(session);
+        const fill = executeTrade(
+          clone,
+          sellerGroupId,
+          "sell",
+          undefined,
+          formatUiAmount(tokenAtoms, session.baseDecimals),
+        );
+        rows.push({
+          supplyShareBps,
+          tokenAmount: fill.amountIn,
+          quoteOut: fill.amountOut,
+          feeQuote: fill.feeQuote,
+          priceImpact: fill.priceImpact,
+        });
+      }
+      return ok({
+        engine: engineMeta(session.approximateDynamicFee),
+        sellerGroupId,
+        rows,
+      });
+    } catch (error) {
+      const mapped = codedError(error);
+      return fail(mapped.code, mapped.message, mapped.field);
+    }
+  }
+
+  async compareExitPaths(
+    req: CompareExitPathsRequest,
+  ): Promise<DrydockResult<CompareExitPathsResponse>> {
+    try {
+      if (!req.offChartQuoteAmount) {
+        return fail(
+          "invalid-request",
+          "offChartQuoteAmount is required",
+          "offChartQuoteAmount",
+        );
+      }
+      const start = await sessionForMode(req);
+      ensureGroup(start, req.sellerGroupId, "Dev bag");
+      ensureGroup(start, req.buyerGroupId, req.buyerGroupId);
+      const seller = start.holders.find((group) => group.id === req.sellerGroupId);
+      const bag = seller
+        ? parseUiAmount(seller.tokenAmount, start.baseDecimals)
+        : BigInt(0);
+      const atoms = parseUiAmount(req.tokenAmount, start.baseDecimals);
+      if (!seller || bag < atoms) {
+        return fail(
+          "insufficient-balance",
+          "seller bag is smaller than the exit amount",
+          "tokenAmount",
+        );
+      }
+
+      const dumpSession = cloneSession(start);
+      const dumpChart = [chartPoint(dumpSession)];
+      const dumpFill = executeTrade(
+        dumpSession,
+        req.sellerGroupId,
+        "sell",
+        undefined,
+        req.tokenAmount,
+      );
+      dumpFill.stepId = "dump";
+      dumpChart.push(chartPoint(dumpSession));
+      const chartDump: ExitPathSummary = {
+        path: "chart-dump",
+        label: "Sell the bag on the curve",
+        chart: dumpChart,
+        fills: [dumpFill],
+        priceAfterFirstEvent: dumpFill.priceAfter,
+        priceAfterLaterSell: dumpFill.priceAfter,
+        impactAfterFirstEventBps: dumpFill.priceImpact.impactBps,
+        impactAfterLaterSellBps: dumpFill.priceImpact.impactBps,
+      };
+
+      const otcSession = cloneSession(start);
+      const otcChart = [chartPoint(otcSession)];
+      const otcFill = executeOffChart(
+        otcSession,
+        req.sellerGroupId,
+        req.buyerGroupId,
+        req.tokenAmount,
+        req.offChartQuoteAmount,
+      );
+      otcFill.stepId = "otc";
+      otcChart.push(chartPoint(otcSession));
+      const priceAfterFirstEvent = currentPrice(otcSession);
+      const impactAfterFirstEventBps = 0;
+      advanceClock(otcSession, req.laterSellDelaySeconds);
+      otcChart.push(chartPoint(otcSession));
+      const laterFill = executeTrade(
+        otcSession,
+        req.buyerGroupId,
+        "sell",
+        undefined,
+        req.tokenAmount,
+      );
+      laterFill.stepId = "later-sell";
+      otcChart.push(chartPoint(otcSession));
+      const offChartThenLaterSell: ExitPathSummary = {
+        path: "off-chart-then-later-sell",
+        label: "Sell off-chart, then those buyers sell later",
+        chart: otcChart,
+        fills: [otcFill, laterFill],
+        priceAfterFirstEvent,
+        priceAfterLaterSell: laterFill.priceAfter,
+        impactAfterFirstEventBps,
+        impactAfterLaterSellBps: laterFill.priceImpact.impactBps,
+      };
+
+      return ok({
+        engine: engineMeta(start.approximateDynamicFee),
+        chartDump,
+        offChartThenLaterSell,
+      });
+    } catch (error) {
+      const mapped = codedError(error);
+      return fail(mapped.code, mapped.message, mapped.field);
+    }
+  }
+}
+
+export const drydockEngine: DrydockEngine = new DbcDrydockEngine();

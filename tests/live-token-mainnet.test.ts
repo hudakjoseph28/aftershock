@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { loadLiveToken, pollLiveToken } from "@/lib/live-token/index";
+import {
+  SAMPLE_LIVE_MINT,
+  SAMPLE_LIVE_POOL,
+} from "@/lib/live-token/constants";
+
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const DAMM_V1_MINT = "fRfKGCriduzDwSudCwpL7ySCEiboNuryhZDVJtr1a1C";
+const MIGRATED_V2_MINT = "J5HCtfNxMMqijXYsRqWnxp9VDR1gKzG1p3qEBZm3BAGS";
+
+async function networkAvailable(): Promise<boolean> {
+  try {
+    const response = await fetch("https://api.mainnet.solana.com", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getGenesisHash" }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+describe("live-token mainnet read", () => {
+  it("loads the known public DBC mint without inventing missing holders", async (t) => {
+    if (!(await networkAvailable())) {
+      t.skip("mainnet RPC is unreachable");
+      return;
+    }
+
+    const loaded = await loadLiveToken({
+      address: SAMPLE_LIVE_MINT,
+      candleLimit: 5,
+    });
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) {
+      return;
+    }
+
+    const { snapshot, freshness } = loaded.value;
+    assert.equal(snapshot.mint, SAMPLE_LIVE_MINT);
+    assert.equal(snapshot.source, "mainnet");
+    assert.equal(snapshot.quoteKind, "dbc");
+    assert.equal(snapshot.pool.poolAddress, SAMPLE_LIVE_POOL);
+    assert.equal(snapshot.pool.migrated, false);
+    assert.equal(snapshot.pool.baseMint, SAMPLE_LIVE_MINT);
+    assert.ok(snapshot.pool.sqrtPrice.length > 0);
+    assert.ok(snapshot.decimals > 0);
+    assert.ok(Number(snapshot.supply) > 0);
+    assert.equal(
+      snapshot.holders.every((holder) => holder.isPoolInventory === false),
+      true,
+    );
+    assert.equal(
+      snapshot.holders.some(
+        (holder) =>
+          holder.owner === "FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM",
+      ),
+      false,
+    );
+
+    if (freshness.holders.status === "unknown") {
+      assert.equal(snapshot.holders.length, 0);
+    }
+    if (freshness.candles.status === "unknown") {
+      assert.equal(snapshot.candles.length, 0);
+    } else {
+      assert.ok(snapshot.candles.length > 0);
+      for (const candle of snapshot.candles) {
+        assert.ok(candle.t > 0);
+        assert.ok(candle.close.length > 0);
+      }
+    }
+
+    const polled = await pollLiveToken({ address: SAMPLE_LIVE_MINT });
+    assert.equal(polled.ok, true);
+    if (polled.ok) {
+      assert.equal(typeof polled.value.cursor, "string");
+      assert.equal(polled.value.snapshot.source, "mainnet");
+    }
+  });
+
+  it("rejects a non-DBC mint and a DAMM v1 graduation", async (t) => {
+    if (!(await networkAvailable())) {
+      t.skip("mainnet RPC is unreachable");
+      return;
+    }
+
+    const usdc = await loadLiveToken({ address: USDC });
+    assert.equal(usdc.ok, false);
+    if (!usdc.ok) {
+      assert.equal(usdc.error.code, "not-dbc");
+    }
+
+    const dammV1 = await loadLiveToken({ address: DAMM_V1_MINT });
+    assert.equal(dammV1.ok, false);
+    if (!dammV1.ok) {
+      assert.match(dammV1.error.message, /DAMM v1/i);
+    }
+  });
+
+  it("loads a migrated DAMM v2 successor when the curve has graduated", async (t) => {
+    if (!(await networkAvailable())) {
+      t.skip("mainnet RPC is unreachable");
+      return;
+    }
+
+    const loaded = await loadLiveToken({
+      address: MIGRATED_V2_MINT,
+      candleLimit: 3,
+    });
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) {
+      return;
+    }
+    assert.equal(loaded.value.snapshot.pool.migrated, true);
+    assert.ok(loaded.value.snapshot.pool.dammV2PoolAddress);
+    assert.equal(
+      loaded.value.snapshot.pool.poolAddress,
+      loaded.value.snapshot.pool.dammV2PoolAddress,
+    );
+  });
+});
