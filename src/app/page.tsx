@@ -1,4 +1,5 @@
 "use client";
+import {BRAND_NAME,MARK} from "@/lib/brand";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Link2, Search, Box } from "lucide-react";
 import { engine } from "@/components/common";
@@ -209,7 +210,7 @@ export default function Page() {
             {error} <button onClick={() => location.reload()}>Retry</button>
           </>
         ) : (
-          <div className="skeleton">Loading Drydock…</div>
+          <div className="skeleton">Loading {BRAND_NAME}…</div>
         )}
       </main>
     );
@@ -246,18 +247,15 @@ export default function Page() {
     <div className={home ? "overview" : "workspace"}>
       <div className="sky" aria-hidden>
         <div className="stars" />
-        {home && <div className="outline">DRYDOCK</div>}
+        {home && <div className="outline">{BRAND_NAME.toUpperCase()}</div>}
       </div>
       <header className="wrap">
         <button
           className="brand"
           onClick={() => go("home")}
-          aria-label="Drydock overview"
+          aria-label={BRAND_NAME+" overview"}
         >
-          <svg width="34" height="32" viewBox="0 0 34 32" fill="currentColor">
-            <path d="M7 2h12a14 14 0 1 1 0 28H1l1.5-6H19a8 8 0 1 0 0-16H5.5zM5 11h13a5 5 0 0 1 0 10H3z" />
-          </svg>
-          Drydock
+          <span style={{display:"flex"}} dangerouslySetInnerHTML={{__html:MARK}}/>{BRAND_NAME}
         </button>
         <nav>
           <button aria-pressed={live} onClick={() => go("live")}>
@@ -284,8 +282,8 @@ export default function Page() {
           </div>
         )}
         {pending ? (
-          <div className="skeleton" role="status">
-            Loading mainnet pool and holders…
+          <div className="meteor" role="status">
+            <i aria-hidden/>Loading mainnet pool and holders…
           </div>
         ) : home ? (
           <div className="landing">

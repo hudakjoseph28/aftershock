@@ -20,6 +20,8 @@ import {
 } from "@/lib/planner";
 import { engine, Field, useRequest } from "./common";
 import { Chart } from "./Charts";
+import { Count } from "./controls/Direct";
+import { patterns } from "@/lib/planner";
 import { Design, Trader, Wallets, short } from "./Controls";
 
 type Props = {
@@ -368,6 +370,19 @@ export function Simulator(props: Props) {
       return { ok: true, value };
     },
   );
+  const previewRuns = snap && !s.steps.length ? [0, 1, 2, 3].map((i) => ({ i, run: plans({ ...s, patterns: [i] }, snap)[0] })) : [];
+  const { value: previews } = useRequest<Path[]>(
+    previewRuns.length ? [previewRuns, snap?.fetchedAtUnix, retry] : null,
+    async () => {
+      const responses = await Promise.all(previewRuns.map(({ run }) => engine.runScenario({ scenario: run.scenario })));
+      const value: Path[] = [];
+      for (const [k, response] of responses.entries()) {
+        if (!response.ok) return response;
+        value.push({ name: patterns[previewRuns[k].i], result: response.value.result });
+      }
+      return { ok: true, value };
+    },
+  );
   const r = paths?.[0].result,
     p = r?.poolAfter;
   const peak = r ? Math.max(...r.chart.map((x) => +x.price)) : 0;
@@ -405,7 +420,7 @@ export function Simulator(props: Props) {
         </button>
         <aside className={expanded ? "expanded" : ""}>
           {snap ? (
-            <Trader {...{ snap, s, edit }} />
+            <Trader {...{ snap, s, edit, previews: previews ?? undefined }} />
           ) : (
             <Design {...{ s, edit, r }} presets={data.presets} />
           )}
@@ -489,6 +504,15 @@ export function Simulator(props: Props) {
                   unit={unit}
                   supply={supply}
                   quoteUsd={usd || undefined}
+                  limits={
+                    snap && s.position
+                      ? {
+                          stop: s.stop,
+                          take: s.take,
+                          change: (v) => edit(v),
+                        }
+                      : undefined
+                  }
                 />
               )}
               {!failed && r && p && paths && (

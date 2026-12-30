@@ -1,3 +1,4 @@
+import {PriceHandle,type PriceMapping} from "./controls/PriceHandle";
 import { colors, type Path } from "@/lib/planner";
 import {
   createChart,
@@ -34,6 +35,7 @@ export const range = {
 const color = (bar: Bar) => (bar.close >= bar.open ? up : down);
 
 type ChartProps = {
+ limits?:{stop:number;take:number;change:(v:{stop:number}|{take:number})=>void};
   paths?: Path[];
   live?: LiveTokenSnapshot;
   result?: SimulationResult;
@@ -47,7 +49,7 @@ type ChartProps = {
   intervalSeconds?: number;
   onInterval?: (seconds: number) => void;
 };
-export function Chart({
+export function Chart({limits,
   live,
   result,
   paths,
@@ -60,6 +62,16 @@ export function Chart({
   onInterval,
 }: ChartProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const mapping=useRef<PriceMapping|null>(null)
+  const showLimits=!!limits
+  const limitRange=useRef({stop:-20,take:50})
+  const rescale=useRef<()=>void>(()=>{})
+  useEffect(()=>{
+    if(limits){
+      limitRange.current={stop:limits.stop,take:limits.take}
+      rescale.current()
+    }
+  },[limits])
   const [cap, setCap] = useState(true);
   const [usd, setUsd] = useState(Boolean(quoteUsd && quoteUsd > 0));
   const [hover, setHover] = useState<Bar>();
@@ -144,7 +156,18 @@ export function Chart({
         10 ** (Math.floor(Math.log10(+pool.price * multiplier || 1)) - 5),
       formatter: axis,
     };
+    const entry=Number(result?.chart[0].price)*multiplier
+    const priceAt=(percent:number)=>entry*(1+percent/100)
+    const extent={min:Math.min(-40,limitRange.current.stop),max:Math.max(60,limitRange.current.take)}
     const series = chart.addSeries(CandlestickSeries, {
+      ...(showLimits?{autoscaleInfoProvider:(original:()=>import("lightweight-charts").AutoscaleInfo|null)=>{
+        const info=original()
+        if(info?.priceRange){
+          info.priceRange.minValue=Math.min(info.priceRange.minValue,priceAt(extent.min))
+          info.priceRange.maxValue=Math.max(info.priceRange.maxValue,priceAt(extent.max))
+        }
+        return info
+      }}:{}),
       upColor: up,
       downColor: down,
       borderVisible: false,
@@ -240,6 +263,23 @@ export function Chart({
         .setData(points);
     });
     const scale = chart.timeScale();
+    const handles=element.parentElement!.querySelectorAll<HTMLElement>("[data-limit]")
+    function align(){
+      handles.forEach(h=>{const y=series.priceToCoordinate(priceAt(Number(h.dataset.limit)));if(y!==null)h.style.top=y+"px"})
+    }
+    if(showLimits){
+      mapping.current={toY:p=>Number(series.priceToCoordinate(priceAt(p))),fromY:y=>100*(Number(series.coordinateToPrice(y))/entry-1)}
+      rescale.current=()=>{
+        const {stop,take}=limitRange.current
+        if(stop<extent.min||take>extent.max){
+          extent.min=Math.min(stop,extent.min)
+          extent.max=Math.max(take,extent.max)
+          series.applyOptions({priceFormat:format})
+        }
+        align()
+      }
+    }
+    let revealed=false
     const view: IPrimitivePaneView = {
       renderer: () => ({
         draw(target) {
@@ -247,12 +287,18 @@ export function Chart({
             const xAt = (t: number) => scale.timeToCoordinate(utc(t));
             const yAt = (p: number) => series.priceToCoordinate(p);
             c.save();
+            if(showLimits)align()
             const first = trades[0];
             if (first && feed?.length) {
               const x = xAt(first.t),
                 prev = xAt(bars[bars.length - trades.length - 1].t);
               if (x !== null && prev !== null) {
                 const boundary = (x + prev) / 2;
+                if(!revealed&&!showLimits&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+                  revealed=true
+                  element.animate([{clipPath:"inset(0 "+Math.max(0,element.clientWidth-boundary)+"px 0 0)"},{clipPath:"inset(0 0 0 0)"}],{duration:430,easing:"ease-out"})
+                }
+                c.shadowBlur=8;c.shadowColor="#b37cff"
                 c.setLineDash([4, 4]);
                 c.strokeStyle = "#859bff99";
                 c.beginPath();
@@ -260,7 +306,7 @@ export function Chart({
                 c.lineTo(boundary, mediaSize.height);
                 c.stroke();
                 c.setLineDash([]);
-                c.fillStyle = "#92a6ff";
+                c.shadowBlur=0;c.fillStyle = "#bd9aff";
                 c.font = "11px Geist";
                 c.fillText(
                   "Simulated",
@@ -325,8 +371,8 @@ export function Chart({
     } else {
       chart.timeScale().fitContent();
     }
-    return () => chart.remove();
-  }, [
+    return () => {mapping.current=null;rescale.current=()=>{};chart.remove()};
+  }, [showLimits,
     bars,
     multiplier,
     paths,
@@ -414,6 +460,10 @@ export function Chart({
       </div>
       <div className="graph">
         <div ref={ref} />
+        {limits&&<>
+        <PriceHandle label="Stop loss" value={limits.stop} min={-100} max={0} mapping={mapping} onChange={stop=>limits.change({stop})}/>
+        <PriceHandle label="Take profit" value={limits.take} min={0} max={Math.max(500,limits.take)} mapping={mapping} onChange={take=>limits.change({take})}/>
+        </>}
       </div>
       {result?.fills.some((f) => f.side === "off-chart") && (
         <div className="chart-note">

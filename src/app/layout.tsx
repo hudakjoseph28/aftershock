@@ -1,7 +1,8 @@
+import {BRAND_NAME,MARK} from "@/lib/brand";
 import "./globals.css";
 export const metadata = {
-  title: "Drydock · Launch stress simulator",
-  icons: { icon: "/brand/drydock-favicon-32.png" },
+  title: BRAND_NAME+" · Launch stress simulator",
+  icons: { icon: "data:image/svg+xml,"+encodeURIComponent(MARK) },
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
@@ -14,7 +15,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <footer>
           <div className="wrap row">
             <span>
-              Drydock is independent and is not affiliated with Meteora.
+              {BRAND_NAME} is independent and is not affiliated with Meteora.
             </span>
           </div>
         </footer>

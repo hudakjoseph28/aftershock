@@ -1,3 +1,5 @@
+import {Range,SupplyBar,HolderList,PatternCard} from "./controls/Direct";
+import {executions} from "@/lib/chartData";
 import type {
   LaunchConfig,
   LiveTokenSnapshot,
@@ -6,7 +8,7 @@ import type {
 } from "@/lib/engine/contract";
 import { num } from "@/lib/model";
 import {
-  patterns,
+  patterns, colors, type Path,
   sellers,
   threshold,
   type Edit,
@@ -223,153 +225,51 @@ export function Design({
   );
 }
 export const short = (a: string) => a.slice(0, 6) + "…" + a.slice(-4);
-export function Wallets({
-  s,
-  edit,
-  snap,
-}: Props & { snap: LiveTokenSnapshot }) {
-  const { holders, custom } = sellers(s, snap);
-  return (
-    <>
-      {!custom.walletCount && holders.length > 0 ? (
-        <small>
-          Select 1 or more wallets below to group as a suspected bundle.
-        </small>
-      ) : (
-        <small>
-          {custom.walletCount} selected ·{" "}
-          {num((+custom.tokenAmount / +snap.supply) * 100, 3)}% of supply
-        </small>
-      )}
-      <div className="wallets">
-        {holders.length ? (
-          holders.map((h) => {
-            const key = h.tokenAccount ?? h.owner,
-              checked = s.wallets.includes(key);
-            return (
-              <label key={key} title={h.owner}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() =>
-                    edit({
-                      seller: custom.id,
-                      wallets: checked
-                        ? s.wallets.filter((k) => k !== key)
-                        : [...s.wallets, key],
-                    })
-                  }
-                />
-                {short(h.owner)}{" "}
-                <b>{num((+h.amount / +snap.supply) * 100, 3)}%</b>
-              </label>
-            );
-          })
-        ) : (
-          <small>Wallet data is unavailable for this pool.</small>
-        )}
-      </div>
-    </>
-  );
+type LiveProps=Props&{snap:LiveTokenSnapshot}
+export function Wallets({s,edit,snap}:LiveProps){
+const {holders,custom,id}=sellers(s,snap)
+const chosen=id===custom.id?s.wallets:[]
+return holders.length?<HolderList rows={holders.map(h=>{
+const key=h.tokenAccount??h.owner
+return {key,address:h.owner,share:100*+h.amount/+snap.supply,selected:chosen.includes(key)}
+})} onToggle={key=>{
+const wallets=chosen.includes(key)?chosen.filter(k=>k!==key):[...chosen,key]
+edit({seller:wallets.length?custom.id:"",wallets})
+}}/>:<small>No individual balances available.</small>
 }
-export function Trader({ s, edit, snap }: Props & { snap: LiveTokenSnapshot }) {
-  const { id, dev, top, bundle, custom } = sellers(s, snap);
-  const active = s.patterns;
-  return (
-    <>
-      <h3>1. Who sells?</h3>
-      {(
-        [
-          ["Dev", dev],
-          ["Top holders", top],
-          ...(bundle ? [["Flagged bundle", bundle] as const] : []),
-          ["Custom group", custom],
-        ] as const
-      ).map(([label, g]) => (
-        <button
-          className="option"
-          key={label}
-          disabled={!g}
-          aria-pressed={g?.id === id}
-          onClick={() => edit({ seller: g?.id })}
-        >
-          {label}
-          <small>
-            {g
-              ? num((+g.tokenAmount / +snap.supply) * 100, 2) + "%"
-              : "Unavailable"}
-          </small>
-        </button>
-      ))}
-      {id === custom.id && <Wallets {...{ s, edit, snap }} />}
-      <h3>2. How do they sell?</h3>
-      <small>Pick the candles. Check up to two more paths to compare.</small>
-      {patterns.map((name, i) => {
-        const chosen = active.includes(i);
-        return (
-          <div className="pattern" key={i}>
-            <button
-              aria-pressed={active[0] === i}
-              onClick={() =>
-                edit({
-                  patterns: [i, ...active.filter((x) => x !== i)].slice(0, 3),
-                })
-              }
-            >
-              {name}
-              <small>
-                {
-                  [
-                    "One sale",
-                    "4 sales · 30s apart",
-                    "Two sales · 90s apart",
-                    "Set size and timing",
-                  ][i]
-                }
-              </small>
-            </button>
-            <input
-              type="checkbox"
-              aria-label={"Compare " + name}
-              checked={chosen}
-              disabled={i === active[0] || (!chosen && active.length === 3)}
-              onChange={() =>
-                edit({
-                  patterns: chosen
-                    ? active.filter((x) => x !== i)
-                    : [...active, i],
-                })
-              }
-            />
-          </div>
-        );
-      })}
-      {active.includes(3) && (
-        <>
-          <Field
-            label="Bag to sell (%)"
-            value={s.share}
-            min={1}
-            max={100}
-            onChange={(v) => edit({ share: Math.max(1, Math.min(100, +v)) })}
-          />
-          <Field
-            label="Slices"
-            min={1}
-            max={20}
-            value={s.slices}
-            onChange={(v) =>
-              edit({ slices: Math.max(1, Math.min(20, Math.round(+v))) })
-            }
-          />
-          <Field
-            label="Delay (seconds)"
-            min={1}
-            value={s.delay}
-            onChange={(v) => edit({ delay: Math.max(1, Math.round(+v)) })}
-          />
-        </>
-      )}
-    </>
-  );
+export function Trader({s,edit,snap,previews}:LiveProps&{previews?:Path[]}){
+const {id,dev,top,bundle,custom,inventory,other,otherAmount,largest}=sellers(s,snap)
+const pct=(v?:string|number)=>v===undefined?undefined:100*Number(v)/+snap.supply
+const active=s.patterns,primary=active[0]
+function select(i:number){
+edit({patterns:[i,...active.filter(n=>n!==i)].slice(0,3)})
+}
+const count=[1,4,2,s.slices][primary],delay=[0,30,90,s.delay][primary]
+function tune(change:Partial<Settings>){
+edit({share:primary===3?s.share:100,slices:count,delay:delay||30,...change,patterns:[3,...active.filter(n=>n!==3)].slice(0,3)})
+}
+return <>
+<h3>Who sells?</h3>
+<SupplyBar selected={id} onSelect={seller=>edit({seller,wallets:[]})} segments={[
+{label:"Dev",id:dev?.id,color:"#fa9357",share:pct(dev?.tokenAmount)},
+{label:"Top holders",id:top?.id,color:"#ad8aff",share:pct(top?.tokenAmount)},
+{label:inventory?"Other":"Unclassified",id:other?.id,color:"#e064a8",share:pct(otherAmount)},
+{label:"Pool",color:"#595768",share:inventory?pct(inventory):undefined}
+]}/>
+{[bundle,largest].filter((g,i,a)=>g&&g!==dev&&g!==top&&a.indexOf(g)===i).map(g=>g&&<button key={g.id} aria-pressed={id===g.id} onClick={()=>edit({seller:g.id})}>{g.label}</button>)}
+{other&&id===other.id&&<small>Estimated from supply outside known groups and pool inventory.</small>}
+<small>{id===custom.id?'Your group · '+custom.walletCount+' selected':'Tap wallets to build your group'}</small>
+<Wallets {...{s,edit,snap}}/>
+<h3>How do they sell?</h3>
+<div className="pathCaption">Primary path <span>Compare ±</span></div>
+{patterns.map((label,i)=>{
+const r=previews?.find(p=>p.name===label)?.result
+const points=r?[{t:0,price:+r.chart[0].price},...executions(r).map(x=>({t:x.elapsed??0,price:+x.fill.priceAfter}))]:[]
+const j=active.indexOf(i)
+return <PatternCard key={label} label={label} points={points} primary={primary===i} compared={j>=0} color={j===0?'#f381b4':colors[j]??'#aaa5bb'} onSelect={()=>select(i)} locked={j===0||(j>0&&active.length<=2)} onCompare={()=>edit({patterns:j>0?active.filter(n=>n!==i):[...active.slice(0,2),i]})}/>
+})}
+<Range label="Bag sold" min={1} max={100} value={primary===3?s.share:100} unit="%" onChange={share=>tune({share})}/>
+<Range label="Sells" min={1} max={20} value={count} onChange={slices=>tune({slices})}/>
+<Range label="Spacing" min={0} max={Math.max(180,delay)} value={count===1?0:delay} unit="s" onChange={delay=>tune({delay:Math.max(1,delay),slices:Math.max(count,2)})}/>
+</>
 }

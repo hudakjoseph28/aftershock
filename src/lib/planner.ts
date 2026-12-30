@@ -47,7 +47,7 @@ export type Path = { name: string; result: SimulationResult };
 
 export function sellers(s: Settings, snap: LiveTokenSnapshot) {
   const available = snap.holderGroups.filter(
-    (g) => !g.isPoolInventory && +g.tokenAmount > 0,
+    (g) => !g.isPoolInventory && g.kind!=="curve-vault" && +g.tokenAmount > 0,
   );
   const dev = available.find((g) => g.kind === "dev-bag"),
     top = available.find((g) => g.kind === "top-holders"),
@@ -76,7 +76,7 @@ export function sellers(s: Settings, snap: LiveTokenSnapshot) {
   const custom: HolderGroup = {
     ...group(
       "selected",
-      "Selected wallets",
+      "Your group",
       +tokenAmount,
       "custom",
       +snap.supply,
@@ -85,7 +85,14 @@ export function sellers(s: Settings, snap: LiveTokenSnapshot) {
     wallets,
     walletCount: wallets.length,
   };
-  const id = s.seller || (dev ?? top ?? bundle ?? custom).id;
+  const inventory=snap.holderGroups.filter(g=>g.isPoolInventory||g.kind==="curve-vault").reduce((n,g)=>n+ +g.tokenAmount,0)
+  const otherAmount=Math.max(0,+snap.supply-inventory-Number(top?.tokenAmount??0)-Number(dev?.tokenAmount??0))
+  // Only model residual supply when pool inventory has been identified.
+  const other=inventory&&otherAmount?group("remaining","Other holders",otherAmount,"custom",+snap.supply):undefined
+  const largest=available.sort((a,b)=>+b.tokenAmount- +a.tokenAmount)[0]
+  const fallback=top??largest??custom
+  const actor=s.seller===custom.id?custom:(s.seller==="remaining"?other:available.find(g=>g.id===s.seller))??fallback
+  const id=actor.id
   return {
     dev,
     top,
@@ -93,7 +100,7 @@ export function sellers(s: Settings, snap: LiveTokenSnapshot) {
     custom,
     holders,
     id,
-    actor: id === custom.id ? custom : available.find((g) => g.id === id),
+    actor,inventory,other,otherAmount,largest,
   };
 }
 
