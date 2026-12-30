@@ -202,6 +202,20 @@ export interface Scenario {
   steps: ScenarioStep[];
   /** Unix seconds. Mock uses a fixed clock when omitted. */
   clockStartUnix?: number;
+  /**
+   * Optional assumed background flow between sells. This is a labeled
+   * assumption, not observed trading.
+   */
+  backgroundFlow?: BackgroundFlowAssumption;
+}
+
+export interface BackgroundFlowAssumption {
+  /** Required display label. Defaults to "Assumed background flow". */
+  label?: string;
+  /** Quote spent by the assumed background buyer between sells. */
+  buyQuote?: DecimalAmount;
+  /** Base sold by other holders between sells. */
+  sellBase?: DecimalAmount;
 }
 
 export interface ChartPoint {
@@ -292,6 +306,34 @@ export interface LiveTokenSnapshot {
   solUsd?: string;
   quoteUsd?: string;
   marketCapUsd?: string;
+  /** Resolved launch creator. `known` with amount 0 is not the same as unknown. */
+  creator?: LiveCreator;
+  /** Evidence-based suspected bundles. Empty when no evidence was found. */
+  suspectedBundles?: SuspectedBundle[];
+}
+
+export interface LiveCreator {
+  status: "known" | "unknown";
+  wallet?: string;
+  source: "bags-api" | "dbc-pool" | "fee-claimer" | "creation-first-buyer" | "unknown";
+  poolCreator?: string;
+  feeClaimer?: string;
+  /** Current holding of the resolved creator. Omitted when the holding is unknown. */
+  holdingAmount?: DecimalAmount;
+  /**
+   * `zero` means the creator is known and holds 0.
+   * `unknown` means the creator or the holding could not be read.
+   */
+  holdingStatus: "held" | "zero" | "unknown";
+  evidence: string[];
+}
+
+export interface SuspectedBundle {
+  label: "Suspected bundle";
+  source: "rugcheck-insider-graph" | "same-slot-early-buyers";
+  walletCount: number;
+  wallets: HolderWallet[];
+  evidence: string[];
 }
 
 export interface SimulationResult {
@@ -302,6 +344,12 @@ export interface SimulationResult {
   holderGroupsAfter: HolderGroup[];
   poolAfter: PoolState;
   skippedSteps: Array<{ stepId: string; reason: string }>;
+  /** Present when a labeled background-flow assumption was applied. */
+  backgroundFlow?: {
+    label: string;
+    assumption: true;
+    appliedFills: number;
+  };
 }
 
 export interface ExitPathSummary {

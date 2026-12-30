@@ -74,6 +74,42 @@ describe("live-token mainnet read", () => {
       }
     }
 
+    assert.equal(snapshot.creator?.status, "known");
+    assert.equal(
+      snapshot.creator?.wallet,
+      "DtfLhjDinSS55ze1eirDuqMTtuhjuktbfcobwvzdpKa2",
+    );
+    assert.equal(snapshot.creator?.source, "bags-api");
+    assert.equal(snapshot.creator?.holdingStatus, "zero");
+    assert.equal(snapshot.creator?.holdingAmount, "0");
+    assert.equal(
+      snapshot.creator?.poolCreator,
+      "BAGSB9TpGrZxQbEsrEznv5jXXdwyP6AXerN8aVRiAmcv",
+    );
+    assert.equal(
+      snapshot.holderGroups.find((group) => group.kind === "dev-bag")?.wallets?.[0]
+        ?.owner,
+      "DtfLhjDinSS55ze1eirDuqMTtuhjuktbfcobwvzdpKa2",
+    );
+    assert.equal(Array.isArray(snapshot.suspectedBundles), true);
+    for (const bundle of snapshot.suspectedBundles ?? []) {
+      assert.equal(bundle.label, "Suspected bundle");
+      assert.ok(bundle.evidence.length > 0);
+      assert.equal(
+        bundle.wallets.some(
+          (wallet) =>
+            wallet.owner === "FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM",
+        ),
+        false,
+      );
+    }
+    assert.equal(
+      snapshot.creator?.evidence.some((line) =>
+        line.includes("FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM"),
+      ),
+      false,
+    );
+
     const polled = await pollLiveToken({ address: SAMPLE_LIVE_MINT });
     assert.equal(polled.ok, true);
     if (polled.ok) {
@@ -121,5 +157,31 @@ describe("live-token mainnet read", () => {
       loaded.value.snapshot.pool.poolAddress,
       loaded.value.snapshot.pool.dammV2PoolAddress,
     );
+    const top = loaded.value.snapshot.holderGroups.find(
+      (group) => group.kind === "top-holders",
+    );
+    assert.ok(top);
+    assert.equal(
+      top.wallets?.some(
+        (wallet) =>
+          wallet.owner === "HLnpSz9h2S4hiLQ43rnSD9XkcUThA7B8hQMKmDaiTLcC",
+      ),
+      false,
+    );
+    assert.equal(
+      loaded.value.snapshot.holderGroups.some(
+        (group) => group.isPoolInventory && group.label === "DAMM vault",
+      ),
+      true,
+    );
+    for (const bundle of loaded.value.snapshot.suspectedBundles ?? []) {
+      assert.equal(
+        bundle.wallets.some(
+          (wallet) =>
+            wallet.owner === "FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM",
+        ),
+        false,
+      );
+    }
   });
 });

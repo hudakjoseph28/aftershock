@@ -7,6 +7,8 @@ import {
 } from "@/lib/live-token/amounts";
 import { isContractAddress } from "@/lib/live-token/address";
 import { buildHolderGroups } from "@/lib/live-token/groups";
+import { unsellableOwnerReason } from "@/lib/live-token/holders";
+import { DAMM_V2_POOL_AUTHORITY } from "@/lib/live-token/constants";
 import { SAMPLE_LIVE_MINT } from "@/lib/live-token/constants";
 
 describe("live-token helpers", () => {
@@ -68,12 +70,49 @@ describe("live-token helpers", () => {
     assert.equal(inventory[0]?.kind, "curve-vault");
     assert.equal(traders.some((group) => group.kind === "dev-bag"), true);
     assert.equal(
+      traders.find((group) => group.kind === "dev-bag")?.tokenAmount,
+      "10",
+    );
+    assert.equal(
       traders.every((group) =>
         (group.wallets ?? []).every(
           (wallet) => wallet.owner !== "FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM",
         ),
       ),
       true,
+    );
+  });
+
+  it("keeps a known zero creator bag instead of dropping it", () => {
+    const groups = buildHolderGroups(
+      [
+        {
+          owner: "Dev111111111111111111111111111111111111111",
+          amount: "0",
+          supplyShareBps: 0,
+          label: "Dev bag",
+          isPoolInventory: false,
+        },
+      ],
+      [],
+      "100",
+    );
+    const dev = groups.find((group) => group.kind === "dev-bag");
+    assert.equal(dev?.tokenAmount, "0");
+    assert.equal(dev?.supplyShareBps, 0);
+  });
+
+  it("treats pool authorities and program-owned accounts as unsellable", () => {
+    assert.equal(
+      unsellableOwnerReason(DAMM_V2_POOL_AUTHORITY, null),
+      "Locker or program account",
+    );
+    assert.equal(
+      unsellableOwnerReason(
+        "BMB5N5YjfB7eBLNv4gBQq2U4bPiScHVkbPP8t6nC7cpF",
+        "11111111111111111111111111111111",
+      ),
+      null,
     );
   });
 });

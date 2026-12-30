@@ -1,4 +1,5 @@
 import type {
+  BackgroundFlowAssumption,
   Fill,
   Scenario,
   ScenarioStep,
@@ -93,6 +94,9 @@ export function runScenarioSession(
   const completed = new Set<string>();
   const pending = [...scenario.steps];
   let guard = 0;
+  let backgroundFills = 0;
+  const flow = scenario.backgroundFlow;
+  const flowLabel = flow?.label?.trim() || "Assumed background flow";
 
   while (pending.length > 0 && guard < MAX_SCENARIO_STEPS * 4) {
     guard += 1;
@@ -148,6 +152,23 @@ export function runScenarioSession(
       fills.push(fill);
       completed.add(step.id);
       chart.push(chartPoint(session));
+      if (
+        flow &&
+        step.action.type === "trade" &&
+        step.action.side === "sell" &&
+        pending.some(
+          (next) => next.action.type === "trade" && next.action.side === "sell",
+        )
+      ) {
+        backgroundFills += applyBackgroundFlow(
+          session,
+          flow,
+          flowLabel,
+          step.action.actorGroupId,
+          fills,
+          chart,
+        );
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       skippedSteps.push({ stepId: step.id, reason: message });
@@ -164,7 +185,74 @@ export function runScenarioSession(
       holderGroupsAfter: session.holders,
       poolAfter: toPoolState(session),
       skippedSteps,
+      ...(flow
+        ? {
+            backgroundFlow: {
+              label: flowLabel,
+              assumption: true as const,
+              appliedFills: backgroundFills,
+            },
+          }
+        : {}),
     },
     session,
   };
+}
+
+function applyBackgroundFlow(
+  session: SimSession,
+  flow: BackgroundFlowAssumption,
+  label: string,
+  sellerGroupId: string,
+  fills: Fill[],
+  chart: Array<ReturnType<typeof chartPoint>>,
+): number {
+  let applied = 0;
+  if (flow.buyQuote && Number(flow.buyQuote) > 0) {
+    try {
+      const fill = executeTrade(
+        session,
+        "background-flow",
+        "buy",
+        flow.buyQuote,
+      );
+      fill.stepId = "background-flow";
+      fill.note = `${label}: assumed buy of ${flow.buyQuote} quote between sells.`;
+      fills.push(fill);
+      chart.push(chartPoint(session));
+      applied += 1;
+    } catch {
+      // The assumption is skipped when the pool cannot take the buy.
+    }
+  }
+  if (flow.sellBase && Number(flow.sellBase) > 0) {
+    const other = session.holders
+      .filter(
+        (group) =>
+          !group.isPoolInventory &&
+          group.id !== sellerGroupId &&
+          group.id !== "background-flow" &&
+          Number(group.tokenAmount) > 0,
+      )
+      .sort((a, b) => Number(b.tokenAmount) - Number(a.tokenAmount))[0];
+    if (other) {
+      try {
+        const fill = executeTrade(
+          session,
+          other.id,
+          "sell",
+          undefined,
+          flow.sellBase,
+        );
+        fill.stepId = "background-flow";
+        fill.note = `${label}: assumed sell of ${flow.sellBase} tokens by ${other.label} between sells.`;
+        fills.push(fill);
+        chart.push(chartPoint(session));
+        applied += 1;
+      } catch {
+        // The assumption is skipped when that holder cannot sell.
+      }
+    }
+  }
+  return applied;
 }

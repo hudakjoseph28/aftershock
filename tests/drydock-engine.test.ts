@@ -219,6 +219,82 @@ describe("drydock chained scenario and exits", () => {
     );
   });
 
+  it("applies a labeled background buy between sliced sells", async () => {
+    const buyThenSlice = {
+      mode: "design" as const,
+      launch,
+      holderGroups: emptyHolders,
+      steps: [
+        {
+          id: "buy",
+          label: "Buy",
+          trigger: { type: "immediate" as const },
+          action: {
+            type: "trade" as const,
+            actorGroupId: "dev-bag",
+            side: "buy" as const,
+            amountQuote: "0.05",
+          },
+        },
+        {
+          id: "sell-1",
+          label: "First slice",
+          trigger: { type: "after-step" as const, stepId: "buy" },
+          action: {
+            type: "trade" as const,
+            actorGroupId: "dev-bag",
+            side: "sell" as const,
+            supplyShareBps: 2000,
+          },
+        },
+        {
+          id: "sell-2",
+          label: "Second slice",
+          trigger: { type: "after-step" as const, stepId: "sell-1" },
+          action: {
+            type: "trade" as const,
+            actorGroupId: "dev-bag",
+            side: "sell" as const,
+            supplyShareBps: 2000,
+          },
+        },
+      ],
+    };
+
+    const plain = await drydockEngine.runScenario({ scenario: buyThenSlice });
+    const flowed = await drydockEngine.runScenario({
+      scenario: {
+        ...buyThenSlice,
+        backgroundFlow: {
+          label: "Assumed background flow",
+          buyQuote: "0.02",
+        },
+      },
+    });
+    assert.equal(plain.ok, true);
+    assert.equal(flowed.ok, true);
+    if (!plain.ok || !flowed.ok) return;
+    assert.equal(plain.value.result.backgroundFlow, undefined);
+    assert.equal(flowed.value.result.backgroundFlow?.assumption, true);
+    assert.equal(
+      flowed.value.result.backgroundFlow?.label,
+      "Assumed background flow",
+    );
+    assert.ok((flowed.value.result.backgroundFlow?.appliedFills ?? 0) > 0);
+    const plainSecond = plain.value.result.fills.find((fill) => fill.stepId === "sell-2");
+    const flowedSecond = flowed.value.result.fills.find((fill) => fill.stepId === "sell-2");
+    assert.ok(plainSecond && flowedSecond);
+    assert.notEqual(flowedSecond.priceBefore, plainSecond.priceBefore);
+    assert.equal(
+      flowed.value.result.fills.some(
+        (fill) =>
+          fill.stepId === "background-flow" &&
+          fill.note?.includes("Assumed background flow"),
+      ),
+      true,
+    );
+  });
+
   it("returns zero impact rows when the creator bag is still empty", async () => {
     const preview = await drydockEngine.impactPreview({
       mode: "design",

@@ -6,7 +6,7 @@ import type {
   PollLiveTokenRequest,
   SubscribeLiveTokenRequest,
 } from "./contract";
-import { atomsToUi } from "./amounts";
+import { atomsToUi, supplyShareBps } from "./amounts";
 import {
   DEFAULT_POLL_INTERVAL_MS,
   MIN_POLL_INTERVAL_MS,
@@ -19,6 +19,8 @@ import { loadCandles } from "./candles";
 import { loadHolders } from "./holders";
 import { loadTokenMetadata } from "./metadata";
 import { buildHolderGroups } from "./groups";
+import { loadLaunchEvidence } from "./creator";
+import { loadSuspectedBundles } from "./bundles";
 import { getDbcClient } from "./clients";
 import { loadSolUsd, marketCapUsd, quoteUsdPrice } from "./usd";
 import type {
@@ -31,6 +33,28 @@ interface SnapshotBundle {
   snapshot: LiveTokenSnapshot;
   freshness: LiveTokenFreshness;
   fingerprint: string;
+}
+
+function withCreatorHolding(
+  creator: NonNullable<LiveTokenSnapshot["creator"]>,
+  holders: LiveTokenSnapshot["holders"],
+  holderStatus: string,
+): NonNullable<LiveTokenSnapshot["creator"]> {
+  if (creator.status !== "known" || !creator.wallet) {
+    return { ...creator, holdingStatus: "unknown" };
+  }
+  if (holderStatus === "unknown") {
+    return { ...creator, holdingStatus: "unknown" };
+  }
+  const row = holders.find((holder) => holder.owner === creator.wallet);
+  if (!row) {
+    return { ...creator, holdingStatus: "unknown" };
+  }
+  return {
+    ...creator,
+    holdingAmount: row.amount,
+    holdingStatus: Number(row.amount) > 0 ? "held" : "zero",
+  };
 }
 
 function fingerprintOf(snapshot: LiveTokenSnapshot): string {
@@ -68,16 +92,57 @@ async function buildSnapshot(
 
   const client = await getDbcClient();
   const interval = req.candleIntervalSeconds ?? 300;
-  const [candles, holders, metadata, solUsd] = await Promise.all([
+  const launch = await loadLaunchEvidence(market);
+  const holderMarket = {
+    ...market,
+    creator: launch.creator.status === "known" ? launch.creator.wallet : undefined,
+  };
+  const [candles, holders, metadata, solUsd, suspectedBundles] = await Promise.all([
     loadCandles(market, interval, req.candleLimit),
-    loadHolders(market, loaded.decimals, loaded.supplyAtoms),
+    loadHolders(holderMarket, loaded.decimals, loaded.supplyAtoms),
     loadTokenMetadata(client, market.mint, market.dbcPoolAddress),
     loadSolUsd(),
+    loadSuspectedBundles(
+      market,
+      launch.sameSlotBuyers,
+      launch.creator.wallet,
+      loaded.decimals,
+    ),
   ]);
 
   const supply = atomsToUi(loaded.supplyAtoms, loaded.decimals);
   const quoteUsd = quoteUsdPrice(loaded.pool.quoteMint, solUsd);
   const capQuote = String(Number(loaded.pool.price) * Number(supply));
+  const holderGroups = buildHolderGroups(
+    holders.holders,
+    holders.inventory,
+    supply,
+  );
+  const primaryBundle = suspectedBundles[0];
+  if (primaryBundle) {
+    holderGroups.push({
+      id: "suspected-bundle",
+      kind: "bundle",
+      label: "Suspected bundle",
+      tokenAmount: primaryBundle.wallets
+        .reduce((sum, wallet) => sum + Number(wallet.amount), 0)
+        .toString(),
+      supplyShareBps: supplyShareBps(
+        primaryBundle.wallets.reduce((sum, wallet) => {
+          const [whole, frac = ""] = wallet.amount.split(".");
+          return (
+            sum +
+            BigInt(whole || "0") * BigInt(10) ** BigInt(loaded.decimals) +
+            BigInt((frac + "0".repeat(loaded.decimals)).slice(0, loaded.decimals) || "0")
+          );
+        }, BigInt(0)),
+        loaded.supplyAtoms,
+      ),
+      walletCount: primaryBundle.walletCount,
+      wallets: primaryBundle.wallets,
+      isPoolInventory: false,
+    });
+  }
   const snapshot: LiveTokenSnapshot = {
     address: req.address.trim(),
     mint: market.mint,
@@ -89,11 +154,13 @@ async function buildSnapshot(
     pool: loaded.pool,
     candles: candles.candles,
     holders: holders.holders,
-    holderGroups: buildHolderGroups(
+    holderGroups,
+    creator: withCreatorHolding(
+      launch.creator,
       holders.holders,
-      holders.inventory,
-      supply,
+      holders.freshness.status,
     ),
+    suspectedBundles,
     source: "mainnet",
     quoteKind: "dbc",
     imageUrl: holders.imageUrl ?? metadata.metadata.imageUrl,

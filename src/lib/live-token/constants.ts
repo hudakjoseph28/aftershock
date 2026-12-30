@@ -10,6 +10,15 @@ export const DAMM_V2_PROGRAM_ID = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG";
 export const DBC_POOL_AUTHORITY = "FhVo3mqL8PW5pH5U2CN4XE33DokiyZnUwuGpH2hmHLuM";
 export const DAMM_V2_POOL_AUTHORITY =
   "HLnpSz9h2S4hiLQ43rnSD9XkcUThA7B8hQMKmDaiTLcC";
+export const DLMM_PROGRAM_ID = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo";
+export const STREAMFLOW_PROGRAM_ID =
+  "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m";
+export const JUPITER_LOCK_PROGRAM_ID =
+  "LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn";
+export const METEORA_VAULT_PROGRAM_ID =
+  "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi";
+export const METEORA_ALPHA_VAULT_PROGRAM_ID =
+  "vaU6kP7iNEGkbmPkLmZfGwiGxd4Mob24QQCie5R9kd2";
 export const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM_ID =
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";

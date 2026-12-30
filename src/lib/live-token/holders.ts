@@ -2,10 +2,17 @@ import { PublicKey } from "@solana/web3.js";
 import type { LiveHolder } from "./contract";
 import {
   DAMM_V2_POOL_AUTHORITY,
+  DAMM_V2_PROGRAM_ID,
   DBC_POOL_AUTHORITY,
+  DBC_PROGRAM_ID,
+  DLMM_PROGRAM_ID,
   HOLDER_CACHE_MS,
   INCINERATOR,
+  JUPITER_LOCK_PROGRAM_ID,
+  METEORA_ALPHA_VAULT_PROGRAM_ID,
+  METEORA_VAULT_PROGRAM_ID,
   RUGCHECK_REPORT_BASE,
+  STREAMFLOW_PROGRAM_ID,
   SYSTEM_PROGRAM_ID,
 } from "./constants";
 import { atomsToUi, supplyShareBps } from "./amounts";
@@ -39,9 +46,20 @@ interface RugcheckReport {
   totalHolders?: number;
   markets?: RugcheckMarket[];
   knownAccounts?: Record<string, RugcheckKnownAccount>;
+  lockerOwners?: Record<string, unknown> | string[];
   fileMeta?: { image?: string };
   tokenMeta?: { image?: string };
 }
+
+const PROGRAM_OWNED_EXCLUSIONS = new Set([
+  DBC_PROGRAM_ID,
+  DAMM_V2_PROGRAM_ID,
+  DLMM_PROGRAM_ID,
+  STREAMFLOW_PROGRAM_ID,
+  JUPITER_LOCK_PROGRAM_ID,
+  METEORA_VAULT_PROGRAM_ID,
+  METEORA_ALPHA_VAULT_PROGRAM_ID,
+]);
 
 export interface ParsedHolderReport {
   holders: LiveHolder[];
@@ -55,6 +73,7 @@ function inventoryReason(
   tokenAccount: string,
   market: ResolvedLiveMarket,
   excluded: Set<string>,
+  labels: Map<string, string>,
 ): string | null {
   if (owner === DBC_POOL_AUTHORITY || tokenAccount === market.baseVault) {
     return "Curve vault";
@@ -75,7 +94,62 @@ function inventoryReason(
     tokenAccount === market.dammBaseVault ||
     tokenAccount === market.dammQuoteVault
   ) {
+    return labels.get(owner) ?? labels.get(tokenAccount) ?? "Pool inventory";
+  }
+  return null;
+}
+
+function classifyKnownAccount(info: RugcheckKnownAccount): string | null {
+  const kind = (info.type ?? "").toUpperCase();
+  const name = (info.name ?? "").toUpperCase();
+  if (kind === "CREATOR") {
+    return null;
+  }
+  if (
+    kind === "LOCKER" ||
+    name.includes("LOCK") ||
+    name.includes("STAKE")
+  ) {
+    return "Locker";
+  }
+  if (kind.includes("VEST") || name.includes("VEST")) {
+    return "Vesting";
+  }
+  if (
+    kind === "AMM" ||
+    kind === "LP" ||
+    name.includes("POOL") ||
+    name.includes("VAULT") ||
+    name.includes("POSITION") ||
+    name.includes("LP")
+  ) {
+    return "LP account";
+  }
+  if (kind) {
     return "Pool inventory";
+  }
+  return null;
+}
+
+export function unsellableOwnerReason(
+  owner: string,
+  ownerProgram: string | null,
+): string | null {
+  try {
+    if (!PublicKey.isOnCurve(new PublicKey(owner).toBytes())) {
+      return "Locker or program account";
+    }
+  } catch {
+    return "Locker or program account";
+  }
+  if (ownerProgram && ownerProgram !== SYSTEM_PROGRAM_ID) {
+    if (PROGRAM_OWNED_EXCLUSIONS.has(ownerProgram)) {
+      return ownerProgram === STREAMFLOW_PROGRAM_ID ||
+        ownerProgram === JUPITER_LOCK_PROGRAM_ID
+        ? "Vesting"
+        : "LP account";
+    }
+    return "Locker or program account";
   }
   return null;
 }
@@ -83,7 +157,7 @@ function inventoryReason(
 function excludedAccounts(
   market: ResolvedLiveMarket,
   report: RugcheckReport,
-): Set<string> {
+): { excluded: Set<string>; labels: Map<string, string> } {
   const excluded = new Set<string>(
     [
       DBC_POOL_AUTHORITY,
@@ -104,13 +178,29 @@ function excludedAccounts(
     if (row.liquidityA) excluded.add(row.liquidityA);
     if (row.liquidityB) excluded.add(row.liquidityB);
   }
+  const labels = new Map<string, string>();
   for (const [address, info] of Object.entries(report.knownAccounts ?? {})) {
-    const kind = (info.type ?? "").toUpperCase();
-    if (kind === "AMM" || kind === "LOCKER") {
+    const label = classifyKnownAccount(info);
+    if (label) {
       excluded.add(address);
+      labels.set(address, label);
     }
   }
-  return excluded;
+  const lockerOwners = report.lockerOwners;
+  if (Array.isArray(lockerOwners)) {
+    for (const owner of lockerOwners) {
+      if (typeof owner === "string") {
+        excluded.add(owner);
+        labels.set(owner, "Locker");
+      }
+    }
+  } else if (lockerOwners && typeof lockerOwners === "object") {
+    for (const owner of Object.keys(lockerOwners)) {
+      excluded.add(owner);
+      labels.set(owner, "Locker");
+    }
+  }
+  return { excluded, labels };
 }
 
 function holderAmountAtoms(row: RugcheckHolder, decimals: number): bigint {
@@ -136,7 +226,7 @@ export function parseRugcheckHolders(
   decimals: number,
   supplyAtoms: bigint,
 ): ParsedHolderReport {
-  const excluded = excludedAccounts(market, report);
+  const { excluded, labels } = excludedAccounts(market, report);
   const holdersByOwner = new Map<
     string,
     { amount: bigint; tokenAccount?: string }
@@ -149,7 +239,7 @@ export function parseRugcheckHolders(
     if (!owner) continue;
     const atoms = holderAmountAtoms(row, decimals);
     if (atoms <= BigInt(0)) continue;
-    const label = inventoryReason(owner, tokenAccount, market, excluded);
+    const label = inventoryReason(owner, tokenAccount, market, excluded, labels);
     const amountUi = atomsToUi(atoms, decimals);
     const share = supplyShareBps(atoms, supplyAtoms);
     if (label) {
@@ -196,6 +286,93 @@ export function parseRugcheckHolders(
       typeof report.totalHolders === "number" ? report.totalHolders : undefined,
     imageUrl,
   };
+}
+
+async function excludeNonSellableHolders(
+  holders: LiveHolder[],
+  inventory: LiveHolder[],
+): Promise<void> {
+  const candidates = holders.filter((row) => row.label !== "Dev bag");
+  if (candidates.length === 0) {
+    return;
+  }
+  try {
+    const connection = await ensureMainnet();
+    const keys: string[] = [];
+    for (const row of candidates) {
+      if (row.tokenAccount) keys.push(row.tokenAccount);
+      keys.push(row.owner);
+    }
+    const unique = [...new Set(keys)];
+    const infos = await withRpcRetry(() =>
+      connection.getMultipleParsedAccounts(
+        unique.map((key) => new PublicKey(key)),
+      ),
+    );
+    const byKey = new Map(unique.map((key, index) => [key, infos.value[index]]));
+    for (let i = holders.length - 1; i >= 0; i -= 1) {
+      const row = holders[i];
+      if (row.label === "Dev bag") continue;
+      const tokenInfo = row.tokenAccount ? byKey.get(row.tokenAccount) : null;
+      const parsed = tokenInfo?.data;
+      const tokenAccountInfo =
+        parsed && typeof parsed === "object" && "parsed" in parsed
+          ? (parsed.parsed as { info?: { state?: string } }).info
+          : undefined;
+      const ownerInfo = byKey.get(row.owner);
+      const ownerProgram = ownerInfo?.owner?.toBase58() ?? null;
+      const reason =
+        tokenAccountInfo?.state === "frozen"
+          ? "Frozen"
+          : unsellableOwnerReason(row.owner, ownerProgram);
+      if (!reason) continue;
+      holders.splice(i, 1);
+      inventory.push({
+        ...row,
+        label: reason,
+        isPoolInventory: true,
+      });
+    }
+  } catch {
+    // Keep the RugCheck classification when the owner lookup fails.
+  }
+}
+
+async function attachCreatorHolding(
+  holders: LiveHolder[],
+  market: ResolvedLiveMarket,
+  decimals: number,
+  supplyAtoms: bigint,
+): Promise<void> {
+  for (const row of holders) {
+    if (row.label === "Dev bag" && row.owner !== market.creator) {
+      row.label = undefined;
+    }
+  }
+  if (!market.creator) {
+    return;
+  }
+  const creator = await readCreatorBalance(
+    market.creator,
+    market.mint,
+    decimals,
+    supplyAtoms,
+  );
+  const existing = holders.findIndex((row) => row.owner === market.creator);
+  if (creator) {
+    if (existing >= 0) {
+      holders[existing] = { ...holders[existing], ...creator, label: "Dev bag" };
+    } else {
+      holders.push({ ...creator, label: "Dev bag" });
+    }
+  } else if (existing >= 0) {
+    holders[existing] = { ...holders[existing], label: "Dev bag" };
+  }
+  holders.sort((a, b) => {
+    if (a.label === "Dev bag") return -1;
+    if (b.label === "Dev bag") return 1;
+    return b.supplyShareBps - a.supplyShareBps;
+  });
 }
 
 async function readCreatorBalance(
@@ -282,7 +459,7 @@ export async function loadHolders(
   decimals: number,
   supplyAtoms: bigint,
 ): Promise<HolderLoad> {
-  const cacheKey = `holders:${market.mint}`;
+  const cacheKey = `holders:v2:${market.mint}`;
   const fresh = readFreshCache<{
     holders: LiveHolder[];
     inventory: LiveHolder[];
@@ -290,9 +467,13 @@ export async function loadHolders(
     imageUrl?: string;
   }>(cacheKey, HOLDER_CACHE_MS);
   if (fresh) {
+    const holders = fresh.value.holders.map((row) => ({ ...row }));
+    const inventory = fresh.value.inventory.map((row) => ({ ...row }));
+    await excludeNonSellableHolders(holders, inventory);
+    await attachCreatorHolding(holders, market, decimals, supplyAtoms);
     return {
-      holders: fresh.value.holders,
-      inventory: fresh.value.inventory,
+      holders,
+      inventory,
       totalHolders: fresh.value.totalHolders,
       imageUrl: fresh.value.imageUrl,
       freshness: {
@@ -307,47 +488,15 @@ export async function loadHolders(
     const report = await fetchRugcheckReport(market.mint);
     const parsed = parseRugcheckHolders(report, market, decimals, supplyAtoms);
     const holders = [...parsed.holders];
-
-    if (market.creator) {
-      const creator = await readCreatorBalance(
-        market.creator,
-        market.mint,
-        decimals,
-        supplyAtoms,
-      );
-      const existing = holders.findIndex((row) => row.owner === market.creator);
-      if (creator) {
-        if (existing >= 0) {
-          holders[existing] = { ...holders[existing], ...creator, label: "Dev bag" };
-        } else if (creator.supplyShareBps > 0 || Number(creator.amount) > 0) {
-          holders.push(creator);
-        } else {
-          holders.push({ ...creator, label: "Dev bag" });
-        }
-      } else if (existing >= 0) {
-        holders[existing] = { ...holders[existing], label: "Dev bag" };
-      } else {
-        holders.push({
-          owner: market.creator,
-          amount: "0",
-          supplyShareBps: 0,
-          label: "Dev bag",
-          isPoolInventory: false,
-        });
-      }
-    }
-
-    holders.sort((a, b) => {
-      if (a.label === "Dev bag") return -1;
-      if (b.label === "Dev bag") return 1;
-      return b.supplyShareBps - a.supplyShareBps;
-    });
+    const inventory = [...parsed.inventory];
+    await excludeNonSellableHolders(holders, inventory);
+    await attachCreatorHolding(holders, market, decimals, supplyAtoms);
 
     const stored = writeCache(
       cacheKey,
       {
         holders,
-        inventory: parsed.inventory,
+        inventory,
         totalHolders: parsed.totalHolders,
         imageUrl: parsed.imageUrl,
       },
@@ -355,7 +504,7 @@ export async function loadHolders(
     );
     return {
       holders,
-      inventory: parsed.inventory,
+      inventory,
       totalHolders: parsed.totalHolders,
       imageUrl: parsed.imageUrl,
       freshness: {
