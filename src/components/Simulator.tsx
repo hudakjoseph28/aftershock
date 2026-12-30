@@ -11,6 +11,7 @@ import {
   plans,
   positionAtFill,
   sellers,
+  devHolding,
   launches,
   impact,
   colors,
@@ -33,11 +34,24 @@ type Props = {
   toggle: () => void;
   change: () => void;
 };
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({
+  label,
+  value,
+  note,
+  title,
+  animated = false,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  title?: string;
+  animated?: boolean;
+}) {
   return (
-    <div>
+    <div title={title}>
       <small>{label}</small>
-      <b>{value}</b>
+      <b>{animated ? <Count value={value} /> : value}</b>
+      {note && <small className="metricNote">{note}</small>}
     </div>
   );
 }
@@ -50,7 +64,14 @@ function Token({
   unit,
   usd,
 }: Props & { snap: LiveTokenSnapshot; unit: string; usd: number }) {
-  const { dev, top, bundle } = sellers(s, snap);
+  const { top, bundles } = sellers(s, snap);
+  const holding = devHolding(snap);
+  const bundleWallets = new Set(
+    bundles.flatMap(({ group }) => group.wallets?.map((w) => w.owner) ?? []),
+  );
+  const bundleCount = bundleWallets.size || (
+    bundles.reduce((n, { group }) => n + group.walletCount, 0)
+  );
   const [broken, hide] = useState(false);
   const p = snap.pool,
     cap = +p.price * +snap.supply;
@@ -87,23 +108,25 @@ function Token({
       </div>
       <div className="metrics">
         <Metric
+          animated
           label="Market cap"
           value={usd ? money(cap * usd, true) : compact(cap) + " " + unit}
         />
         <Metric
+          animated
           label="Liquidity"
           value={compact(+p.quoteReserve) + " " + unit}
         />
         <Metric
+          animated
           label="Dev holding"
-          value={
-            dev
-              ? num((100 * +dev.tokenAmount) / +snap.supply, 2) + "%"
-              : "Unknown"
-          }
+          value={holding === undefined ? "Unknown" : holding > 0 && holding < 0.005 ? "<0.01%" : num(holding, 2) + "%"}
+          note={snap.creator?.holdingStatus === "zero" ? "Dev holds none" : undefined}
+          title={snap.creator?.evidence.join("\n")}
         />
         <div title="Excludes the dev and pool inventory">
           <Metric
+            animated
             label="Top 10 holders"
             value={
               top
@@ -113,10 +136,18 @@ function Token({
           />
         </div>
         <Metric
-          label="Bundled wallets"
+          animated
+          label={snap.suspectedBundles ? "Suspected bundles" : "Bundled wallets"}
           value={
-            bundle ? String(bundle.walletCount) : "No verified bundle flags"
+            bundleCount
+              ? String(bundleCount)
+              : snap.suspectedBundles
+                ? "No evidence found"
+                : "No verified bundle flags"
           }
+          title={bundles
+            .flatMap(({ data }) => data?.evidence ?? [])
+            .join("\n")}
         />
         <Metric
           label="Curve"
@@ -132,12 +163,16 @@ function Comparison({
   unit,
   supply,
   usd,
+  animated = false,
 }: {
   paths: Path[];
   unit: string;
   supply: number;
   usd: number;
+  animated?: boolean;
 }) {
+  const flow = paths.find(({ result }) => result.backgroundFlow)?.result
+    .backgroundFlow;
   const samePrice = paths.every(
     ({ result }) =>
       !result.skippedSteps.length &&
@@ -162,7 +197,7 @@ function Comparison({
             (sales.at(-1)?.elapsed ?? 0) - (sales[0]?.elapsed ?? 0);
           const cap = +r.poolAfter.price * supply;
           const received = r.fills.reduce(
-            (n, a) => (a.side === "sell" ? n + +a.amountOut : n),
+            (n, a) => (a.side === "sell" && a.stepId !== "background-flow" ? n + +a.amountOut : n),
             0,
           );
           return (
@@ -174,6 +209,7 @@ function Comparison({
               {first && (
                 <>
                   <Metric
+                    animated={animated}
                     label="First hit"
                     value={pct(
                       (+first.priceAfter / +first.priceBefore - 1) * 100,
@@ -191,12 +227,14 @@ function Comparison({
                   />
                 </>
               )}
-              <Metric label="Final impact" value={pct(impact(r))} />
+              <Metric animated={!!unit && animated} label="Final impact" value={pct(impact(r))} />
               <Metric
+                animated={animated}
                 label="Final cap"
                 value={usd ? money(cap * usd, true) : compact(cap) + " " + unit}
               />
               <Metric
+                animated={animated}
                 label="Seller gets"
                 value={compact(received) + " " + unit}
               />
@@ -206,9 +244,12 @@ function Comparison({
       </div>
       {paths.length > 1 && (
         <small className="comparison-note">
-          {samePrice
-            ? "Same final price with no new buyers — slicing changes how fast the drop hits and when a stop loss triggers."
-            : "Compare the first drop and the total impact. No new buyers enter between sales."}
+          {flow
+            ? flow.label +
+              ": assumed buys only between sliced sells, not observed trading. All at once is unchanged."
+            : samePrice
+              ? "Same final price with no new buyers — slicing changes how fast the drop hits and when a stop loss triggers."
+              : "Compare the first drop and the total impact. No new buyers enter between sales."}
         </small>
       )}
     </>
@@ -316,8 +357,10 @@ function Trades({ r, unit }: { r: SimulationResult; unit: string }) {
               <td>{i + 1}</td>
               <td>{f.side}</td>
               <td>
-                {r.holderGroupsAfter.find((g) => g.id === f.actorGroupId)
-                  ?.label ?? f.actorGroupId}
+                {f.stepId === "background-flow"
+                  ? (r.backgroundFlow?.label ?? "Assumed background flow")
+                  : (r.holderGroupsAfter.find((g) => g.id === f.actorGroupId)
+                      ?.label ?? f.actorGroupId)}
               </td>
               <td
                 style={{
@@ -546,7 +589,7 @@ export function Simulator(props: Props) {
                     </div>
                   )}
                   {(snap || paths.length > 1) && (
-                    <Comparison {...{ paths, unit, supply, usd }} />
+                    <Comparison {...{ paths, unit, supply, usd }} animated={!!snap} />
                   )}
                   {snap && r.fills.length > 0 && (
                     <Position {...{ s, edit, paths, unit, usd }} />

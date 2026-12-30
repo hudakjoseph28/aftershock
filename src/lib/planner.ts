@@ -38,6 +38,7 @@ export function defaults(c: LaunchConfig) {
     stop: -20,
     take: 50,
     position: false,
+    dipBuy: 0,
   };
 }
 export type Settings = ReturnType<typeof defaults>;
@@ -45,8 +46,62 @@ export type Edit = (change: Partial<Settings>) => void;
 export type Run = { name: string; scenario: Scenario };
 export type Path = { name: string; result: SimulationResult };
 
+export function devHolding(snap: LiveTokenSnapshot): number | undefined {
+  const c = snap.creator;
+  if (!c) {
+    const dev = snap.holderGroups.find(
+      (g) => g.kind === "dev-bag" && !g.isPoolInventory && +g.tokenAmount > 0,
+    );
+    return dev ? (100 * +dev.tokenAmount) / +snap.supply : undefined;
+  }
+  if (c.holdingStatus === "zero") return 0;
+  if (c.holdingStatus === "held" && c.holdingAmount !== undefined)
+    return (100 * +c.holdingAmount) / +snap.supply;
+  return undefined;
+}
+
+export function dipBuyAmount(s: Settings, snap: LiveTokenSnapshot) {
+  const percent = Number(s.dipBuy ?? 0);
+  const reserve = Number(snap.pool?.quoteReserve ?? 0);
+  if (!Number.isFinite(percent) || percent <= 0 || reserve <= 0) return "0";
+  return dec((reserve * percent) / 100, 6);
+}
+
 export function sellers(s: Settings, snap: LiveTokenSnapshot) {
-  const available = snap.holderGroups.filter(
+  const detected = snap.suspectedBundles ?? [];
+  let groups = snap.holderGroups;
+  if (detected.length) {
+    // The backend copies only the first suspected bundle into holderGroups.
+    const primary = snap.holderGroups.find((g) => g.id === "suspected-bundle");
+    const extra: HolderGroup[] = detected.slice(primary ? 1 : 0).map((d, i) => {
+      const index = i + (primary ? 1 : 0);
+      const amount = d.wallets.reduce((n, w) => n + +w.amount, 0);
+      return {
+        ...group(
+          index === 0 ? "suspected-bundle" : "suspected-bundle-" + (index + 1),
+          index === 0 ? "Suspected bundle" : "Suspected bundle " + (index + 1),
+          amount,
+          "bundle",
+          +snap.supply,
+        ),
+        wallets: d.wallets,
+        walletCount: d.walletCount,
+      };
+    });
+    groups = [...groups, ...extra];
+  }
+  const bundles = groups
+    .filter((g) => g.kind === "bundle" && !g.isPoolInventory)
+    .map((g) => {
+      const index =
+        g.id === "suspected-bundle"
+          ? 0
+          : g.id.startsWith("suspected-bundle-")
+            ? Number(g.id.slice("suspected-bundle-".length)) - 1
+            : -1;
+      return { group: g, data: detected[index] };
+    });
+  const available = groups.filter(
     (g) => !g.isPoolInventory && g.kind!=="curve-vault" && +g.tokenAmount > 0,
   );
   const dev = available.find((g) => g.kind === "dev-bag"),
@@ -97,6 +152,7 @@ export function sellers(s: Settings, snap: LiveTokenSnapshot) {
     dev,
     top,
     bundle,
+    bundles,
     custom,
     holders,
     id,
@@ -141,6 +197,14 @@ export function plans(s: Settings, snap?: LiveTokenSnapshot): Run[] {
         liveAddress: s.address,
         clockStartUnix: snap.fetchedAtUnix,
         holderGroups: [actor],
+        ...(+dipBuyAmount(s, snap) > 0
+          ? {
+              backgroundFlow: {
+                label: "Assumed dip buyers",
+                buyQuote: dipBuyAmount(s, snap),
+              },
+            }
+          : {}),
         steps:
           i === 3
             ? exit(actor.id, s.slices, s.share, s.delay)

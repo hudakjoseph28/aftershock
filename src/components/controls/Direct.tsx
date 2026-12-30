@@ -1,6 +1,6 @@
 import {Check,Plus,Minus} from 'lucide-react'
 import {num} from '@/lib/model'
-import {useEffect,useRef} from 'react'
+import {useEffect,useState} from 'react'
 
 export function Range({label,value,min,max,unit="",step=1,onChange}:{label:string;value:number;min:number;max:number;unit?:string;step?:number;onChange:(n:number)=>void}){
 return <label className="rangeControl"><span>{label}<output>{value}{unit}</output></span><input type="range" min={min} max={max} step={step} value={value} aria-label={label} aria-valuetext={value+unit} onChange={e=>onChange(e.target.valueAsNumber)}/></label>
@@ -27,22 +27,27 @@ return <div className={'pathCard'+(primary?' chosen':'')}>
 }
 
 export function Count({value}:{value:string}){
-const ref=useRef<HTMLSpanElement>(null)
+const [shown,setShown]=useState(value)
 useEffect(()=>{
- const el=ref.current!,match=value.match(/^([^\d]*)(\d+(?:\.\d+)?)(.*)$/)
+ const match=value.match(/^([^\d]*?)(\d[\d,]*(?:\.\d+)?)(.*)$/)
  const media=matchMedia('(prefers-reduced-motion: reduce)')
- if(!match||media.matches)return
+ if(!match||media.matches){setShown(value);return}
  const [,prefix,number,suffix]=match
+ const plain=number.replaceAll(",",""),target=+plain
+ if(!target){setShown(value);return}
+ const digits=plain.split('.')[1]?.length??0
  const start=performance.now()
  let frame=0
  function tick(now:number){
  const t=Math.max(0,Math.min(1,(now-start)/360))
- if(t===1||media.matches){el.textContent=value;return}
- el.textContent=prefix+(+number*(1-(1-t)**3)).toFixed(number.split('.')[1]?.length??0)+suffix
+ if(t===1||media.matches){setShown(value);return}
+ const n=target*(1-(1-t)**3)
+ const text=number.includes(",")?n.toLocaleString("en-US",{minimumFractionDigits:digits,maximumFractionDigits:digits}):n.toFixed(digits)
+ setShown(prefix+text+suffix)
  frame=requestAnimationFrame(tick)
  }
  frame=requestAnimationFrame(tick)
  return ()=>cancelAnimationFrame(frame)
 },[value])
-return <span ref={ref}>{value}</span>
+return <span className="count">{shown}</span>
 }

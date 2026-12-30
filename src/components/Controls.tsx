@@ -6,10 +6,10 @@ import type {
   Preset,
   SimulationResult,
 } from "@/lib/engine/contract";
-import { num } from "@/lib/model";
+import { num, sol, usdc } from "@/lib/model";
 import {
   patterns, colors, type Path,
-  sellers,
+  sellers, devHolding, dipBuyAmount,
   threshold,
   type Edit,
   type Settings,
@@ -238,7 +238,10 @@ edit({seller:wallets.length?custom.id:"",wallets})
 }}/>:<small>No individual balances available.</small>
 }
 export function Trader({s,edit,snap,previews}:LiveProps&{previews?:Path[]}){
-const {id,dev,top,bundle,custom,inventory,other,otherAmount,largest}=sellers(s,snap)
+const {id,dev,top,bundles,custom,inventory,other,otherAmount,largest}=sellers(s,snap)
+const holding=devHolding(snap)
+const quoteUnit=snap.pool.quoteMint===sol?"SOL":snap.pool.quoteMint===usdc?"USDC":"quote"
+const dip=dipBuyAmount(s,snap)
 const pct=(v?:string|number)=>v===undefined?undefined:100*Number(v)/+snap.supply
 const active=s.patterns,primary=active[0]
 function select(i:number){
@@ -251,12 +254,24 @@ edit({share:primary===3?s.share:100,slices:count,delay:delay||30,...change,patte
 return <>
 <h3>Who sells?</h3>
 <SupplyBar selected={id} onSelect={seller=>edit({seller,wallets:[]})} segments={[
-{label:"Dev",id:dev?.id,color:"#fa9357",share:pct(dev?.tokenAmount)},
+{label:"Dev",id:dev?.id,color:"#fa9357",share:holding},
 {label:"Top holders",id:top?.id,color:"#ad8aff",share:pct(top?.tokenAmount)},
 {label:inventory?"Other":"Unclassified",id:other?.id,color:"#e064a8",share:pct(otherAmount)},
 {label:"Pool",color:"#595768",share:inventory?pct(inventory):undefined}
 ]}/>
-{[bundle,largest].filter((g,i,a)=>g&&g!==dev&&g!==top&&a.indexOf(g)===i).map(g=>g&&<button key={g.id} aria-pressed={id===g.id} onClick={()=>edit({seller:g.id})}>{g.label}</button>)}
+{bundles.map(({group:g,data})=>g!==dev&&g!==top&&<div className="suspectedBundle" key={g.id}>
+<button type="button" disabled={!Number(g.tokenAmount)} aria-pressed={id===g.id} onClick={()=>edit({seller:g.id,wallets:[]})}>
+<span>{g.label}</span><span>{g.walletCount} wallets · {num(pct(g.tokenAmount)??0,2)}%</span>
+</button>
+{data?.evidence.map((e,i)=>{
+const shortText=e.replace(/[1-9A-HJ-NP-Za-km-z]{32,}/g,short);
+return <small key={i} title={e}>{id===g.id||!data.source||data.source!=="same-slot-early-buyers"?shortText:shortText.split(":")[0]+"."}</small>
+})}
+{data?.source==="same-slot-early-buyers"&&<small>Amount received at launch; may differ from current balance.</small>}
+{!data&&<small>Common control is unverified.</small>}
+</div>)}
+{bundles.length>0&&<small className="bundleNote">Suspected bundles overlap other holders. Common control is unverified.</small>}
+{largest&&largest!==dev&&largest!==top&&largest.kind!=="bundle"&&<button aria-pressed={id===largest.id} onClick={()=>edit({seller:largest.id})}>{largest.label}</button>}
 {other&&id===other.id&&<small>Estimated from supply outside known groups and pool inventory.</small>}
 <small>{id===custom.id?'Your group · '+custom.walletCount+' selected':'Tap wallets to build your group'}</small>
 <Wallets {...{s,edit,snap}}/>
@@ -271,5 +286,12 @@ return <PatternCard key={label} label={label} points={points} primary={primary==
 <Range label="Bag sold" min={1} max={100} value={primary===3?s.share:100} unit="%" onChange={share=>tune({share})}/>
 <Range label="Sells" min={1} max={20} value={count} onChange={slices=>tune({slices})}/>
 <Range label="Spacing" min={0} max={Math.max(180,delay)} value={count===1?0:delay} unit="s" onChange={delay=>tune({delay:Math.max(1,delay),slices:Math.max(count,2)})}/>
+<div className="dipBuyers" role="group" aria-labelledby="dip-buyers-label">
+<div id="dip-buyers-label">Assumed dip buyers between sells</div>
+<div className="dipOptions">
+{[0,1,5,10].map((n,i)=><button type="button" key={n} aria-pressed={(s.dipBuy??0)===n} title={n?n+"% of current pool quote liquidity":"No assumed buyers"} onClick={()=>edit({dipBuy:n})}>{["Off","Low","Medium","High"][i]}</button>)}
+</div>
+<small>{+dip>0?<>Assumption: buyers spend {num(dip,6)} {quoteUnit} ({s.dipBuy}% of pool liquidity) between each pair of sells. Not observed trading.</>:"Off: no new buyers between sells. Choose an amount to model assumed buying."}</small>
+</div>
 </>
 }
