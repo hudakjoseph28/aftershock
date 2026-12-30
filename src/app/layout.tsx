@@ -16,13 +16,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <span>
               Drydock is independent and is not affiliated with Meteora.
             </span>
-            <a
-              href="https://www.tradingview.com/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Charts by TradingView ↗
-            </a>
           </div>
         </footer>
       </body>

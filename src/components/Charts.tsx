@@ -1,9 +1,11 @@
+import { colors, type Path } from "@/lib/planner";
 import {
   createChart,
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
   LineStyle,
+  LineType,
   ColorType,
   CrosshairMode,
   type UTCTimestamp,
@@ -15,14 +17,8 @@ import type {
   PoolState,
   SimulationResult,
 } from "@/lib/engine/contract";
-import { candleFrames, time, num } from "@/lib/model";
-import {
-  compact,
-  history,
-  money,
-  simulated,
-  type Bar,
-} from "@/lib/chartData";
+import { time, num } from "@/lib/model";
+import { compact, history, money, simulated, type Bar } from "@/lib/chartData";
 import { Amount, engine, ErrorText } from "./common";
 import { Pause, Play } from "lucide-react";
 
@@ -38,6 +34,7 @@ export const range = {
 const color = (bar: Bar) => (bar.close >= bar.open ? up : down);
 
 type ChartProps = {
+  paths?: Path[];
   live?: LiveTokenSnapshot;
   result?: SimulationResult;
   flow?: "none" | "quiet" | "mixed" | "continuation";
@@ -53,12 +50,11 @@ type ChartProps = {
 export function Chart({
   live,
   result,
-  flow = "none",
+  paths,
   ticker,
   unit,
   supply,
   quoteUsd,
-  imageUrl,
   devId,
   intervalSeconds,
   onInterval,
@@ -71,24 +67,23 @@ export function Chart({
   const fx = usd && quoteUsd && quoteUsd > 0 ? quoteUsd : 1;
   const pricedInUsd = fx !== 1;
   const multiplier = (cap ? supply : 1) * fx;
-  const snapshot = Number(result?.chart[0].price ?? pool.price);
-  const feed = live?.candles;
-  const native = live?.candleIntervalSeconds ?? intervalSeconds ?? 0;
+
+  const candles = live?.candles;
+  const feed = useMemo(
+    () => history(candles ?? [], intervalSeconds),
+    [candles, intervalSeconds],
+  );
+  const native = live?.candleIntervalSeconds ?? (live ? 300 : 0);
   const bars = useMemo(() => {
-    const rows = feed?.length ? history(feed) : [];
+    const rows = [...feed];
     const last = rows.at(-1);
     if (result) {
       rows.push(
-        ...simulated(
-          result,
-          last?.t ?? result.chart[0].t,
-          live?.pool.migrated,
-        ),
+        ...simulated(result, last?.t ?? result.chart[0].t, live?.pool.migrated),
       );
     }
     return rows;
   }, [feed, result, live?.pool.migrated]);
-  const headerPrice = +pool.price;
   const current = hover ?? bars.at(-1);
   const delta = current ? current.close - current.open : 0;
   const displayUnit = pricedInUsd ? "USD" : unit;
@@ -102,14 +97,14 @@ export function Chart({
     const chart = createChart(element, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#0F1014" },
+        background: { type: ColorType.Solid, color: "#0b0c10" },
         textColor: "#a7abb6",
         fontFamily: "Menlo, Consolas, monospace",
         fontSize: 10,
       },
       grid: {
-        vertLines: { color: "#1F212C" },
-        horzLines: { color: "#1F212C" },
+        vertLines: { color: "#ffffff09" },
+        horzLines: { color: "#ffffff09" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -204,31 +199,46 @@ export function Chart({
       setHover(e.time ? byTime.get(+e.time) : undefined),
     );
     const trades = bars.filter((b) => b.fill);
-    const last = bars.at(-1);
-    const endPrice = +pool.price * multiplier;
-    const anchor = Math.max(last?.t ?? 0, result?.chart.at(-1)?.t ?? 0);
-    const [lo, hi] = range[flow];
-    const estimate = !!result && flow !== "none";
-    if (estimate) {
-      for (const edge of [lo, hi]) {
-        chart
-          .addSeries(LineSeries, {
-            color: "#ad98ff",
-            lineWidth: 1,
-            lineStyle: LineStyle.Dashed,
-            lastValueVisible: false,
-            priceLineVisible: false,
-            crosshairMarkerVisible: false,
-            priceFormat: format,
-          })
-          .setData(
-            Array.from({ length: 7 }, (_, i) => ({
-              time: utc(anchor + i * 10),
-              value: endPrice * (1 + (edge * i) / 6),
-            })),
+    const anchor = feed?.at(-1)?.t ?? result?.chart[0].t ?? 0;
+    const pathsData =
+      paths?.slice(1).map(({ result: r }) => {
+        let prev = anchor;
+        return simulated(r, anchor, live?.pool.migrated).map((b) => {
+          prev = Math.max(
+            prev + 1,
+            (result?.chart[0].t ?? anchor) + (b.elapsed ?? 0),
           );
-      }
-    }
+          return { ...b, t: prev };
+        });
+      }) ?? [];
+    const end = Math.max(
+      trades.at(-1)?.t ?? 0,
+      ...pathsData.map((data) => data.at(-1)?.t ?? 0),
+    );
+    pathsData.forEach((data, i) => {
+      const points = data
+        .filter((b) => b.fill?.side === "sell")
+        .map((b) => ({ time: utc(b.t), value: b.close * multiplier }));
+      const first = points[0],
+        last = points.at(-1);
+      if (!first || !last) return;
+      const prior = bars.filter((b) => b.t < first.time).at(-1);
+      if (prior)
+        points.unshift({ time: utc(prior.t), value: prior.close * multiplier });
+      if (last.time < end) points.push({ time: utc(end), value: last.value });
+      chart
+        .addSeries(LineSeries, {
+          lineType: LineType.WithSteps,
+          color: colors[i + 1],
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          priceFormat: format,
+          pointMarkersVisible: true,
+          pointMarkersRadius: 3,
+        })
+        .setData(points);
+    });
     const scale = chart.timeScale();
     const view: IPrimitivePaneView = {
       renderer: () => ({
@@ -237,28 +247,6 @@ export function Chart({
             const xAt = (t: number) => scale.timeToCoordinate(utc(t));
             const yAt = (p: number) => series.priceToCoordinate(p);
             c.save();
-            if (estimate) {
-              const x = xAt(anchor),
-                end = xAt(anchor + 60),
-                y = yAt(endPrice),
-                top = yAt(endPrice * (1 + hi)),
-                bottom = yAt(endPrice * (1 + lo));
-              if (
-                x !== null &&
-                end !== null &&
-                y !== null &&
-                top !== null &&
-                bottom !== null
-              ) {
-                c.beginPath();
-                c.moveTo(x, y);
-                c.lineTo(end, top);
-                c.lineTo(end, bottom);
-                c.closePath();
-                c.fillStyle = "#9e83ff38";
-                c.fill();
-              }
-            }
             const first = trades[0];
             if (first && feed?.length) {
               const x = xAt(first.t),
@@ -308,7 +296,7 @@ export function Chart({
               bubble(
                 x,
                 y + (buy ? 14 : -14),
-                dev ? (buy ? "DB" : "DS") : buy ? "B" : "S",
+                dev && buy ? "DB" : buy ? "B" : "S",
                 buy ? up : down,
               );
               const high = yAt(b.high * multiplier);
@@ -323,17 +311,16 @@ export function Chart({
     series.attachPrimitive({ paneViews: () => [view] });
     if (result && trades.length) {
       const width = scale.width() || element.clientWidth - 80;
-      const spaces =
-        Math.max(trades.length, Math.min(12, bars.length)) +
-        (estimate ? 7 : 0) +
-        3;
-      const barSpacing = Math.max(9, Math.min(15, width / spaces));
-      scale.applyOptions({
-        barSpacing,
-        rightOffset: Math.min(
-          Math.max(2, Math.round((width / barSpacing) * 0.16)),
-          Math.max(2, width / barSpacing - spaces + 1),
-        ),
+      const spaces = new Set([...trades, ...pathsData.flat()].map((b) => b.t))
+        .size;
+      const visible =
+        spaces +
+        (feed?.length
+          ? Math.min(feed.length, Math.max(10, Math.floor(width / 21)))
+          : 0);
+      scale.setVisibleLogicalRange({
+        from: bars.length - trades.length + spaces - visible - 1.5,
+        to: bars.length - trades.length + spaces + 1,
       });
     } else {
       chart.timeScale().fitContent();
@@ -342,8 +329,9 @@ export function Chart({
   }, [
     bars,
     multiplier,
-    flow,
+    paths,
     result,
+    live?.pool.migrated,
     devId,
     native,
     pool.price,
@@ -352,62 +340,23 @@ export function Chart({
   ]);
   return (
     <div className="terminal">
-      <div className="token-stats">
-        <div className="symbol">
-          {imageUrl ? (
-            // Token image is optional and comes from metadata or the holder report.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={imageUrl} alt="" width={27} height={27} />
-          ) : (
-            <i>{ticker.slice(0, 1)}</i>
-          )}
-          {ticker} / {displayUnit}
-        </div>
-        <div>
-          Market cap
-          <b title={String(headerPrice * supply * fx)}>
-            {money(headerPrice * supply * fx, pricedInUsd)}
-            {pricedInUsd ? "" : " " + unit}
-          </b>
-        </div>
-        <div>
-          Price
-          <b title={String(headerPrice * fx)}>
-            {money(headerPrice * fx, pricedInUsd)}
-          </b>
-        </div>
-        <div title="Quote reserve">
-          Liquidity
-          <b title={pool.quoteReserve}>
-            {compact(+pool.quoteReserve)} {unit}
-          </b>
-        </div>
-        <div>
-          Supply<b title={String(supply)}>{compact(supply)}</b>
-        </div>
-        <div>
-          Curve
-          <b>
-            {pool.migrated
-              ? "DAMM v2"
-              : num(pool.curveProgressBps / 100, 1) + "%"}
-          </b>
-        </div>
-      </div>
       <div className="chart-tools">
-        <div>
-          {feed?.length
-            ? candleFrames.map((frame) => (
-                <button
-                  key={frame.id}
-                  aria-pressed={native === frame.seconds}
-                  onClick={() => onInterval?.(frame.seconds)}
-                >
-                  {frame.id}
-                </button>
-              ))
-            : null}
-          {result && <span>{feed?.length ? "+ " : ""}Per fill</span>}
+        <div className="frames">
+          <strong>
+            {ticker} / {displayUnit}
+          </strong>
+          {live &&
+            onInterval &&
+            [300, 900, 3600].map((seconds) => (
+              <button
+                key={seconds}
+                disabled={!feed.length || seconds < native}
+                aria-pressed={seconds === intervalSeconds}
+                onClick={() => onInterval(seconds)}
+              >
+                {seconds === 3600 ? "1h" : seconds / 60 + "m"}
+              </button>
+            ))}
         </div>
         <div>
           <button aria-pressed={cap} onClick={() => setCap(true)}>
@@ -460,7 +409,7 @@ export function Chart({
             </span>
           </>
         ) : (
-          <span>Snapshot · Add an event to see its impact</span>
+          <span>No candles available</span>
         )}
       </div>
       <div className="graph">
@@ -609,13 +558,13 @@ export function Live({
         <div>
           Market cap
           <b>
-            {usd
-              ? money(+pool.price * +live.supply * usd, true)
-              : (
-                <>
-                  <Amount value={+pool.price * +live.supply} /> {unit}
-                </>
-              )}
+            {usd ? (
+              money(+pool.price * +live.supply * usd, true)
+            ) : (
+              <>
+                <Amount value={+pool.price * +live.supply} /> {unit}
+              </>
+            )}
           </b>
         </div>
       </div>

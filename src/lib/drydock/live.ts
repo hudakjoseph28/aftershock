@@ -126,6 +126,8 @@ async function buildSession(
   if (snapshot.pool.migrated && market.dammV2PoolAddress) {
     const damm = await getDammClient();
     const state = await damm.fetchPoolState(new PublicKey(market.dammV2PoolAddress));
+    // The migrated pool can use a different clock from its original curve.
+    activation = state.activationType === 0 ? "slot" : "timestamp";
     dammPool = cloneDammPool(state);
     compounding = state.collectFeeMode === 2;
     approximateDynamicFee = state.poolFees?.dynamicFee?.initialized === 1;

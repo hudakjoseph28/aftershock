@@ -18,8 +18,7 @@ export function compact(n: number): string {
 }
 
 export function money(n: number, usd: boolean): string {
-  const text = compact(n);
-  return usd ? "$" + text : text;
+  return usd ? (n < 0 ? "-$" : "$") + compact(Math.abs(n)) : compact(n);
 }
 
 export type Bar = {
@@ -70,8 +69,8 @@ export function executions(result: SimulationResult, alreadyMigrated = false) {
   });
 }
 
-export function history(candles: Candle[]): Bar[] {
-  return candles.map((c) => ({
+export function history(candles: Candle[], seconds = 0): Bar[] {
+  const bars = candles.map((c) => ({
     t: c.t,
     open: +c.open,
     close: +c.close,
@@ -79,6 +78,21 @@ export function history(candles: Candle[]): Bar[] {
     high: +c.high,
     volume: +c.volumeQuote,
   }));
+  if (!seconds) return bars;
+  const rows: Bar[] = [];
+  for (const bar of bars) {
+    const t = Math.floor(bar.t / seconds) * seconds;
+    const last = rows.at(-1);
+    if (last?.t !== t) {
+      rows.push({ ...bar, t });
+      continue;
+    }
+    last.high = Math.max(last.high, bar.high);
+    last.low = Math.min(last.low, bar.low);
+    last.close = bar.close;
+    last.volume += bar.volume;
+  }
+  return rows;
 }
 
 export function simulated(

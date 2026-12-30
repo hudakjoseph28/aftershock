@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DrydockResult } from "@/lib/engine/contract";
 import { getDrydockEngine } from "@/lib/engine/adapter";
 import { amount } from "@/lib/model";
@@ -20,14 +20,21 @@ export function useRequest<T>(
   input: unknown,
   load: () => Promise<DrydockResult<T>>,
 ) {
+  // Inline loaders change identity on render. Only a new request key should
+  // restart the debounce, using the latest committed loader.
+  const loader = useRef(load);
+  useEffect(() => {
+    loader.current = load;
+  }, [load]);
   const key = JSON.stringify(input);
   const [data, set] = useState<{ key: string; value?: T; error?: string }>();
   useEffect(() => {
-    if (input === null) return;
+    if (key === "null") return;
     let active = true;
     const timer = setTimeout(
       () =>
-        load()
+        loader
+          .current()
           .then((r) => {
             if (active)
               set(

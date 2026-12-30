@@ -28,7 +28,7 @@ import type {
   SubscribeLiveTokenRequest,
 } from "./contract";
 import { formatUiAmount, parseUiAmount } from "./amounts";
-import { loadLiveSession, pollLiveDisplay, subscribeLiveDisplay } from "./live";
+import { cachedLive, loadLiveSession, pollLiveDisplay, subscribeLiveDisplay } from "./live";
 import { loadSolUsd } from "@/lib/live-token/usd";
 import { LAUNCH_PRESETS } from "./presets";
 import { engineMeta, errorMessage, fail, ok } from "./result";
@@ -99,6 +99,21 @@ function requireLaunch(launch: LaunchConfig | undefined): LaunchConfig {
   return launch;
 }
 
+// Compared paths must start from the same snapshot. Concurrent cold requests
+// (e.g. on a different worker from /live/load) share one mainnet read.
+const pendingSnapshots = new Map<string, ReturnType<typeof loadLiveSession>>();
+
+function scenarioSnapshot(address: string, clock?: number) {
+  if (clock === undefined) return loadLiveSession(address);
+  const cached = cachedLive(address);
+  if (cached && cached.snapshot.fetchedAtUnix === clock) return cached;
+  const pending = pendingSnapshots.get(address);
+  if (pending) return pending;
+  const request = loadLiveSession(address).finally(() => pendingSnapshots.delete(address));
+  pendingSnapshots.set(address, request);
+  return request;
+}
+
 async function sessionForMode(
   params: {
     mode: "design" | "live";
@@ -125,7 +140,7 @@ async function sessionForMode(
         field: "liveAddress",
       });
     }
-    const live = await loadLiveSession(params.liveAddress);
+    const live = await scenarioSnapshot(params.liveAddress, params.clockStartUnix);
     session = cloneSession(live.session);
     if (params.holderGroups && params.holderGroups.length > 0) {
       session.holders = cloneHolders(params.holderGroups);
