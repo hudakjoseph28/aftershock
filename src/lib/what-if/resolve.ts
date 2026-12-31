@@ -208,11 +208,23 @@ export async function resolveWhatIfAddress(
   try {
     mintMeta = await mintInfo(market.mint);
   } catch {
-    return failAs(
-      "unknown-address",
-      "Address is not a Solana mint or pool.",
-      "address",
-    );
+    // The resolver already confirmed this mint. If the mint account read timed
+    // out, fall back to the resolver's decimals and the pool state's supply
+    // instead of reporting the address as unknown.
+    let supply = BigInt(0);
+    try {
+      supply = (await loadPoolState(market)).supplyAtoms;
+    } catch {
+      supply = BigInt(0);
+    }
+    if (market.decimals === undefined || supply <= BigInt(0)) {
+      return failAs(
+        "unknown-address",
+        "Address is not a Solana mint or pool.",
+        "address",
+      );
+    }
+    mintMeta = { decimals: market.decimals, supply };
   }
 
   let primary = primaryFromMarket(market);

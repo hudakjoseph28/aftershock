@@ -31,11 +31,20 @@ export interface LoadedPool {
   freshness: SectionFreshness;
 }
 
+const mintInfoCache = new Map<
+  string,
+  { decimals: number; supply: bigint; programId: PublicKey }
+>();
+
 async function mintInfo(mint: string): Promise<{
   decimals: number;
   supply: bigint;
   programId: PublicKey;
 }> {
+  // Mint decimals never change and supply changes slowly; caching avoids a
+  // failing what-if when one getAccountInfo times out.
+  const cachedMint = mintInfoCache.get(mint);
+  if (cachedMint) return cachedMint;
   const key = new PublicKey(mint);
   const account = await withRpcRetry(async () =>
     (await ensureMainnet()).getAccountInfo(key),
@@ -55,11 +64,13 @@ async function mintInfo(mint: string): Promise<{
   if (data.length < 82) {
     throw new Error(`Account ${mint} is not a token mint.`);
   }
-  return {
+  const mintResult = {
     decimals: data.readUInt8(44),
     supply: data.readBigUInt64LE(36),
     programId,
   };
+  mintInfoCache.set(mint, mintResult);
+  return mintResult;
 }
 
 function asTokenDecimal(decimals: number): TokenDecimal {

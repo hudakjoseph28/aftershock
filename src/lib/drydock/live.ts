@@ -279,7 +279,22 @@ export async function loadLiveSession(
       code: loaded.error.code,
     });
   }
-  const built = await buildSession(loaded.value.snapshot);
+  let built: { session: SimSession; slot: number };
+  try {
+    built = await buildSession(loaded.value.snapshot);
+  } catch (error) {
+    // The load response only needs the snapshot. If rebuilding the simulator
+    // session fails (RPC timeout), keep the snapshot and reuse the last
+    // session for this address when there is one.
+    const previous = cachedLive(address) ?? cachedLive(loaded.value.snapshot.mint);
+    if (previous) {
+      built = { session: previous.session, slot: previous.slot };
+    } else {
+      built = await buildGenericSession(loaded.value.snapshot).catch(() => {
+        throw error;
+      });
+    }
+  }
   const entry = {
     snapshot: loaded.value.snapshot,
     session: built.session,
