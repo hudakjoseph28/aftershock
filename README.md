@@ -78,7 +78,7 @@ Aftershock tries to make an unpredictable market a bit more predictable by showi
 
 | What-if projection (Max, top 5 holders, instant) | Holders and confidence |
 | --- | --- |
-| <img src="docs/screenshots/what-if-top5.png" alt="What-if tab showing a top-5 holder sell projection for Max" width="100%"> | <img src="docs/screenshots/holders-confidence.png" alt="Top holders list with supply share" width="100%"> |
+| <img src="docs/screenshots/what-if-top5.png" alt="What-if tab showing a top-5 holder sell projection for Max" width="100%"> | <img src="docs/screenshots/holders-confidence.png" alt="Full web view of Max with the top holders list and the Concentration tab" width="100%"> |
 
 | Full web view | Sell alerts tab |
 | --- | --- |
