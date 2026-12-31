@@ -60,6 +60,7 @@ export async function GET(request: Request) {
         }
       };
 
+      send("retry: 3000\n\n");
       send(formatSseEvent("ready", opened.value.ready.cursor, opened.value.ready));
       for (const sell of opened.value.replay) {
         lastSellCursor = sell.cursor;

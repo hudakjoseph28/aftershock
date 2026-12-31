@@ -490,7 +490,7 @@ function stopWatchIfIdle(state: WatchState): void {
   watches.delete(state.key);
 }
 
-async function getWatch(identity: WatchIdentity, primeOnly: boolean): Promise<WatchState> {
+async function getWatch(identity: WatchIdentity, primeOnly: boolean, waitForScan = true): Promise<WatchState> {
   const key = watchKey(identity.mint, identity.wallets);
   let state = watches.get(key);
   if (!state) {
@@ -509,7 +509,11 @@ async function getWatch(identity: WatchIdentity, primeOnly: boolean): Promise<Wa
       lastUsedMs: Date.now(),
     };
     watches.set(key, state);
-    await scanWatch(state, !primeOnly);
+    if (waitForScan) {
+      await scanWatch(state, !primeOnly);
+    } else {
+      void withDeadline(scanWatch(state, !primeOnly), 8_000, null);
+    }
   } else {
     state.identity = identity;
     state.lastUsedMs = Date.now();
@@ -657,18 +661,7 @@ export async function openSellAlertStream(
   }
   const requested = req.cursor?.trim() || undefined;
   const decoded = decodeSellCursor(requested);
-  const state = await withDeadline(
-    getWatch(identity.value, !decoded),
-    6_000,
-    null,
-  );
-  if (!state) {
-    return fail(
-      "invalid-request",
-      "Sell watch scan ran out of time. Try again in a moment.",
-      "address",
-    );
-  }
+  const state = await getWatch(identity.value, !decoded, false);
   ensureLiveLoop(state);
 
   const now = Math.floor(Date.now() / 1000);

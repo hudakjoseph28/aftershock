@@ -1,6 +1,7 @@
 import { atomsToUi } from "@/lib/live-token/amounts";
 import { WRAPPED_SOL_MINT } from "@/lib/live-token/constants";
 import { loadSolUsd, quoteUsdPrice } from "@/lib/live-token/usd";
+import { withDeadline } from "@/lib/engine/deadline";
 import { fail } from "./errors";
 import {
   formatAtoms,
@@ -150,14 +151,23 @@ async function twapPath(params: {
 > {
   const header = await quoteWhatIfSell(params.market, params.soldAtoms);
   if (!header) return { ok: false };
-  const organic = await estimateOrganicBuys({
+  const organic = (await withDeadline(estimateOrganicBuys({
     market: params.market.liveMarket,
     lookbackSeconds: params.organicBuyLookbackSeconds,
     durationMinutes: params.durationMinutes,
     chunkCount: params.chunkCount,
     quoteAsset: header.quoteAsset,
     absorb: params.absorbOrganicBuys,
-  });
+  }), 1_500, null)) ?? {
+    absorption: {
+      status: "unknown" as const,
+      lookbackSeconds: params.organicBuyLookbackSeconds,
+      buyQuotePerMinute: "0",
+      quoteAsset: header.quoteAsset,
+    },
+    buyQuotePerMinute: 0,
+    buyQuotePerChunk: 0,
+  };
   const chunkAtoms = splitSoldAtoms(params.soldAtoms, params.chunkCount);
   const simulated = await simulateSequentialSells(
     params.market,

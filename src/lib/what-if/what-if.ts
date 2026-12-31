@@ -424,7 +424,7 @@ async function selectSellers(params: {
 
   let holders = await withDeadline(
     loadHolders(params.market, decimals, supplyAtoms),
-    6_000,
+    4_000,
     null,
   );
   if (!holders || holders.freshness.status === "unknown" || holders.holders.length === 0) {
@@ -616,7 +616,7 @@ export async function runWhatIf(body: WhatIfRequest): Promise<WhatIfResult> {
   const supplyUi = atomsToUi(market.supplyAtoms, market.decimals);
   const beforeCap = marketCapQuote(quote.priceBefore, supplyUi);
   const afterCap = marketCapQuote(quote.priceAfter, supplyUi);
-  const solUsd = await loadSolUsd();
+  const solUsd = await withDeadline(loadSolUsd(), 1_000, undefined);
   const quoteUsd = quoteUsdPrice(quote.quoteMint, solUsd);
   const quoteOut = formatAtoms(quote.amountOutAtoms, quote.quoteDecimals);
   const now = Math.floor(Date.now() / 1000);

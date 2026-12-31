@@ -100,7 +100,7 @@ async function buildCoreSnapshot(
   const client = market.dbcPoolAddress ? await getDbcClient() : null;
   const interval = req.candleIntervalSeconds ?? DEFAULT_CANDLE_INTERVAL_SECONDS;
   const [candles, metadata, solUsd] = await Promise.all([
-    withDeadline(loadCandles(market, interval, req.candleLimit), 7_000, {
+    withDeadline(loadCandles(market, interval, req.candleLimit), 2_200, {
       candles: [],
       freshness: {
         status: "unknown",
@@ -108,8 +108,19 @@ async function buildCoreSnapshot(
         reason: "Candle lookup ran out of time. Try again in a moment.",
       },
     } as unknown as Awaited<ReturnType<typeof loadCandles>>),
-    loadTokenMetadata(client, market.mint, market.dbcPoolAddress),
-    loadSolUsd(),
+    withDeadline(loadTokenMetadata(client, market.mint, market.dbcPoolAddress), 1_500, {
+      metadata: {
+        name: market.name ?? market.mint.slice(0, 6),
+        symbol: market.symbol ?? market.mint.slice(0, 4),
+        imageUrl: null,
+      },
+      freshness: {
+        status: "unknown",
+        fetchedAtUnix: null,
+        reason: "Metadata lookup ran out of time.",
+      },
+    } as unknown as Awaited<ReturnType<typeof loadTokenMetadata>>),
+    withDeadline(loadSolUsd(), 1_000, undefined),
   ]);
 
   const supply = atomsToUi(loaded.supplyAtoms, loaded.decimals);
