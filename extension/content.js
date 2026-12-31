@@ -188,7 +188,8 @@
           return fixture(path, body);
         }
       }
-      if (res.error) throw Error(res.error);
+      if (res.error)
+        throw Object.assign(Error(res.error), { status: res.status });
       return res.value;
     }
     try {
@@ -211,6 +212,12 @@
       const link = el("a", "full", "Open full view  ↗");
       link.target = "_blank";
       link.rel = "noopener noreferrer";
+      const safe = div(""),
+        controls = div(""),
+        toasts = div("toasts");
+      toasts.setAttribute("aria-live", "polite");
+      box.append(toasts);
+      signal.addEventListener("abort", () => toasts.remove());
       const unit = div("hint"),
         impact = div(""),
         fallback = div(""),
@@ -255,7 +262,9 @@
         div(
           "pad",
           summary,
+          safe,
           div("title", "Simulate a sell"),
+          controls,
           presets,
           impact,
           fallback,
@@ -273,6 +282,106 @@
         scores = [],
         holders = [],
         watchVersion = 0;
+      let capabilities = {},
+        excluded = new Map(),
+        mode = "instant",
+        chunks = 6,
+        minutes = 5,
+        share = 2500,
+        last;
+      function drawModes() {
+        const modes = div("presets modes");
+        const options = div("row options");
+        function update() {
+          drawModes();
+          if (last?.[0] === "supply-share" && mode !== "instant") clear();
+          else if (last) simulate(...last);
+        }
+        for (const [value, label] of [
+          ["instant", "Instant"],
+          ["twap", "TWAP"],
+          ["partial", "Partial"],
+        ]) {
+          if (!capabilities.whatIfModes.includes(value)) continue;
+          const b = btn(label, () => {
+            mode = value;
+            update();
+          });
+          b.setAttribute("aria-pressed", String(mode === value));
+          modes.append(b);
+        }
+        function choice(label, values, current, change) {
+          const select = el("select", "");
+          for (const n of values)
+            select.add(new Option(String(n), String(n), false, n === current));
+          select.onchange = () => {
+            change(+select.value);
+            update();
+          };
+          options.append(el("label", "grow", label + " ", select));
+        }
+        if (mode === "twap") {
+          choice(
+            "Chunks",
+            [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24],
+            chunks,
+            (n) => (chunks = n),
+          );
+          choice(
+            "Minutes",
+            [1, 2, 3, 5, 10, 15, 30, 45, 60],
+            minutes,
+            (n) => (minutes = n),
+          );
+        }
+        if (mode === "partial")
+          for (const n of [2500, 5000, 7500]) {
+            const b = btn(
+              n / 100 + "%",
+              () => {
+                share = n;
+                update();
+              },
+              "grow",
+            );
+            b.setAttribute("aria-pressed", String(n === share));
+            options.append(b);
+          }
+        controls.replaceChildren(modes, options);
+        presets.lastElementChild.hidden = mode !== "instant";
+        presets.classList.toggle("two", mode !== "instant");
+      }
+      async function loadSafe() {
+        safe.className = "safe row";
+        safe.textContent = "Safe Size · Loading…";
+        try {
+          const result = await api("safe-size", { address });
+          if (result.mint !== mint || result.maxBuySol == null) throw Error();
+          const scenario =
+            result.limitingScenario === "now"
+              ? "Now"
+              : result.limitingScenario === "after-top-5-twap"
+                ? "After top 5 TWAP"
+                : "—";
+          safe.replaceChildren(
+            div(
+              "grow",
+              el("b", "", "Safe Size"),
+              div(
+                "hint",
+                scenario +
+                  " · " +
+                  (result.maxExitSlippageBps ?? "—") +
+                  " bps max exit slippage",
+              ),
+            ),
+            el("strong", "", result.maxBuySol + " SOL"),
+          );
+        } catch (e) {
+          if (e.status === 404) safe.hidden = true;
+          else safe.textContent = "Safe Size · Unavailable";
+        }
+      }
       function chart() {
         fallback.replaceChildren(...(connected ? [] : [mini(s, q)]));
         emit("project", {
@@ -303,6 +412,7 @@
       );
       chart();
       function clear() {
+        last = null;
         revision++;
         q = null;
         impact.replaceChildren();
@@ -312,6 +422,7 @@
       async function simulate(key, label, button) {
         if (signal.aborted) return;
         clear();
+        last = [key, label, button];
         const ticket = revision;
         button?.classList.add("active");
         impact.replaceChildren(div("result", "Calculating " + label + "…"));
@@ -321,7 +432,14 @@
             address,
             poolAddress: pool,
             ...selection,
-            shareSoldBps: key === "supply-share" ? 500 : 10000,
+            ...(key === "supply-share"
+              ? {
+                  shareSoldBps: 500,
+                  mode: capabilities.whatIfModes ? "instant" : undefined,
+                }
+              : capabilities.whatIfModes
+                ? client.modeFields(mode, chunks, minutes, share)
+                : { shareSoldBps: 10000 }),
             candleCount: 8,
           });
           if (signal.aborted || ticket !== revision) return;
@@ -331,11 +449,24 @@
             !(+result.before.priceQuote > 0)
           )
             throw Error("Quote does not match this market");
-          q = result;
+          q = { ...result, candles: client.projection(result) };
+          const summary =
+            q.mode === "twap"
+              ? (q.chunkCount ?? chunks) +
+                " chunks / " +
+                (q.durationMinutes ?? minutes) +
+                "m"
+              : q.mode === "partial"
+                ? (q.partialShareBps ?? share) / 100 + "% of bag"
+                : "Instant";
           impact.replaceChildren(
             div(
               "result",
-              div("row", el("b", "grow", label), btn("Clear", clear, "clear")),
+              div(
+                "row",
+                el("b", "grow", label + " · " + summary),
+                btn("Clear", clear, "clear"),
+              ),
               div(
                 "row",
                 el("strong", "move", (q.percentMoveBps / 100).toFixed(2) + "%"),
@@ -352,6 +483,8 @@
               ),
             ),
           );
+          const drop = client.chunkImpact(q);
+          if (drop) impact.firstElementChild.append(div("hint", drop));
           chart();
         } catch (e) {
           if (ticket === revision)
@@ -366,6 +499,21 @@
         const b = btn(label, () => simulate(key, label, b));
         presets.append(b);
       }
+      api("engine")
+        .then((info) => {
+          if (signal.aborted || info.engine?.contractVersion !== "1.2.0")
+            return;
+          capabilities = info.capabilities || {};
+          if (capabilities.whatIfModes?.includes("instant")) {
+            drawModes();
+          }
+          if (capabilities.safeSize) loadSafe();
+          if (holders.length || excluded.size) render();
+          if (watch.size) monitor();
+        })
+        .catch(() => {
+          /* v6 controls remain available */
+        });
       // The backend evaluates observations only since each rule was armed.
       function watchEditor(wallets) {
         const form = el("form", "row");
@@ -424,9 +572,51 @@
           );
         return editor;
       }
-      let timeout;
+      let timeout, live;
+      signal.addEventListener("abort", () => live?.abort());
+      function streamSales(wallets) {
+        live = new AbortController();
+        const stop = live.signal;
+        let cursor = "";
+        const receive = ({ sell, cursor: next }) => {
+          if (stop.aborted) return;
+          if (next) cursor = next;
+          if (!sell) return;
+          const balance = holders.find((h) => h.owner === sell.wallet)?.amount;
+          const toast = div(
+            "toast",
+            div(
+              "row",
+              el("b", "grow", short(sell.wallet) + " sold"),
+              new Date(sell.timestampUnix * 1000).toLocaleTimeString(),
+              btn("×", () => toast.remove(), "icon", "Dismiss"),
+            ),
+            client.sellText(sell, balance),
+            div("hint", "Watch alert only — no auto-exit"),
+          );
+          toasts.prepend(toast);
+          if (toasts.childElementCount > 3) toasts.lastElementChild.remove();
+          setTimeout(() => toast.remove(), 12000);
+        };
+        if (demo) return client.watchSells(base, mint, wallets, receive, stop);
+        function connect() {
+          if (stop.aborted) return;
+          const port = chrome.runtime.connect({ name: "sell-alerts" });
+          const disconnect = () => port.disconnect();
+          stop.addEventListener("abort", disconnect, { once: true });
+          port.onMessage.addListener(receive);
+          port.onDisconnect.addListener(() => {
+            stop.removeEventListener("abort", disconnect);
+            if (!stop.aborted) setTimeout(connect, 2000);
+          });
+          port.postMessage({ root: base, address: mint, wallets, cursor });
+        }
+        connect();
+      }
       signal.addEventListener("abort", () => clearTimeout(timeout));
       function monitor() {
+        live?.abort();
+        toasts.replaceChildren();
         clearTimeout(timeout);
         const v = ++watchVersion,
           wallets = [...watch.keys()];
@@ -454,6 +644,7 @@
         );
         alerts.append(chips, line);
         if (fixture) return;
+        if (capabilities.sellAlertStream) streamSales(wallets);
         async function poll() {
           if (signal.aborted || v !== watchVersion) return;
           try {
@@ -555,6 +746,9 @@
             score = scores.find((r) => r.wallet === w)?.score;
           const sell = () => simulate(w, short(w));
           const wallet = btn(short(w), sell, "wallet", w + " · Simulate sell");
+          const confidence = scores.find((r) => r.wallet === w);
+          const label = h.label || confidence?.label;
+          if (label) wallet.append(el("small", "hint", label));
           drag(wallet, sell);
           const star = btn(
             watch.has(w) ? "★" : "☆",
@@ -563,22 +757,67 @@
             watch.has(w) ? "Remove alert" : "Watch sales ≥ 0.1% in 60s",
           );
           star.disabled = !watch.has(w) && watch.size >= 25;
-          rows.append(
-            div(
-              "grid",
-              wallet,
-              el("span", "", (h.supplyShareBps / 100).toFixed(2) + "%"),
-              btn(
-                (score ?? "Unknown") + " ›",
-                () => inspect(w),
-                "score " + band(score),
-                band(score) + " · Reasons, trades and SOL flow",
-              ),
-              star,
+          const row = div(
+            "grid",
+            wallet,
+            el("span", "", (h.supplyShareBps / 100).toFixed(2) + "%"),
+            btn(
+              (score ?? "Unknown") + " ›",
+              () => inspect(w),
+              "score " + band(score),
+              band(score) + " · Reasons, trades and SOL flow",
             ),
+            star,
           );
+          const pnl =
+            h.unrealizedPnlMultiple ?? confidence?.unrealizedPnlMultiple;
+          const likelihood = h.sellLikelihood ?? confidence?.sellLikelihood;
+          if (
+            capabilities.sellLikelihood &&
+            (pnl != null || likelihood != null)
+          ) {
+            const metrics = div(
+              "row metrics hint",
+              "Est. PnL " + (pnl == null ? "—" : pnl.toFixed(2) + "×"),
+            );
+            if (likelihood != null) {
+              const pill = el(
+                "span",
+                "risk " +
+                  (likelihood >= 70
+                    ? "Concerning"
+                    : likelihood >= 40
+                      ? "Mixed"
+                      : "Safe"),
+                "Sell " + likelihood + "/100",
+              );
+              pill.title = [
+                "Sell likelihood",
+                ...(h.sellLikelihoodReasons?.length
+                  ? h.sellLikelihoodReasons
+                  : confidence?.sellLikelihoodReasons || []),
+              ].join(" · ");
+              pill.tabIndex = 0;
+              metrics.append(pill);
+            }
+            row.append(metrics);
+          }
+          rows.append(row);
         }
         list.append(rows);
+        if (capabilities.nonSellerExclusions && excluded.size) {
+          const group = el(
+            "details",
+            "excluded",
+            el("summary", "", "Excluded (" + excluded.size + ")"),
+          );
+          for (const [w, reason] of excluded) {
+            const row = div("hop", short(w), reason);
+            row.title = w;
+            group.append(row);
+          }
+          list.append(group);
+        }
         if (!holders.length)
           list.append(div("pad", "No sellable holders available"));
       }
@@ -676,8 +915,11 @@
           body.textContent = e.message;
         }
       }
-      async function populate(rows) {
-        holders = rows
+      async function populate(snapshot) {
+        excluded = client.exclusions(snapshot);
+        holders = snapshot.holders
+          .map((h) => ({ ...h, owner: h.owner || h.wallet }))
+          .filter((h) => h.owner && !excluded.has(h.owner))
           .filter((h) => !h.isPoolInventory && +h.amount > 0)
           .sort((a, b) => b.supplyShareBps - a.supplyShareBps)
           .slice(0, 25);
@@ -690,20 +932,50 @@
               wallets: holders.map((h) => h.owner),
             })
           ).wallets;
+          for (const score of scores)
+            if (
+              score.excludedFromSellImpact ||
+              score.scoreStatus === "excluded"
+            ) {
+              excluded.set(
+                score.wallet,
+                score.label || score.exclusionKind || "Excluded",
+              );
+            }
+          holders = holders.filter((h) => !excluded.has(h.owner));
+          if (last && excluded.has(last[0])) clear();
           render();
-          if (selected) inspect(selected);
+          if (selected && !excluded.has(selected)) inspect(selected);
+          else if (selected) {
+            detailId++;
+            detail.replaceChildren();
+            list.hidden = false;
+          }
         } catch (e) {
           list.append(div("error", e.message));
         }
       }
-      if (s.holders.length) populate(s.holders);
+      if (
+        s.holders.length &&
+        (fixture || s.holders.some((h) => "sellLikelihood" in h))
+      )
+        populate(s);
       else {
         list.append(div("pad", "Loading holders…"));
         try {
           const enriched = await api("live/enrich", input);
-          await populate(enriched.snapshot.holders);
+          if (enriched.snapshot.mint !== mint)
+            throw Error("Holder data does not match this market");
+          await populate({
+            ...s,
+            ...enriched.snapshot,
+            holders: enriched.snapshot.holders.length
+              ? enriched.snapshot.holders
+              : s.holders,
+          });
         } catch (e) {
-          list.replaceChildren(div("error", e.message));
+          if (s.holders.length) populate(s);
+          else list.replaceChildren(div("error", e.message));
         }
       }
     } catch (e) {

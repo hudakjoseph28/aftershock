@@ -4,15 +4,30 @@ import { Token } from "@/components/Trader";
 import { valid } from "@/lib/analysis";
 export default function Panel() {
   const [address, set] = useState(""),
+    [watch, watchList] = useState<string[]>([]),
     [input, write] = useState("");
   useEffect(() => {
     const ca = new URLSearchParams(location.search).get("token");
-    if (ca && valid(ca)) set(ca);
+    if (ca && valid(ca)) {
+      watchList(
+        new URLSearchParams(location.search).get("watch")?.split(",") ?? [],
+      );
+      set(ca);
+    }
   }, []);
   return (
     <main id="main" className="mini">
       {address ? (
-        <Token key={address} address={address} mini back={() => set("")} />
+        <Token
+          key={address}
+          address={address}
+          mini
+          initial={watch}
+          back={() => {
+            watchList([]);
+            set("");
+          }}
+        />
       ) : (
         <form
           onSubmit={(e) => {
@@ -22,7 +37,7 @@ export default function Panel() {
         >
           <h3>Choose a token</h3>
           <input
-            placeholder="Paste Solana mint"
+            placeholder="Paste Solana mint or pair"
             value={input}
             onChange={(e) => write(e.target.value)}
           />

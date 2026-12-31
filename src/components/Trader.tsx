@@ -26,6 +26,14 @@ import {
   type Feed,
 } from "@/lib/watchAdapter";
 import { compact, history } from "@/lib/chartData";
+import {
+  usePanelCapabilities,
+  panelExclusions,
+  SafeSize,
+  SellAlerts,
+  WhatIf,
+  HolderMetrics,
+} from "@/app/panel/PanelFeatures";
 import { Analytics } from "./Analytics";
 import { MarketChart } from "./MarketChart";
 
@@ -68,8 +76,25 @@ export function Token({
         }
         fail("Pool unavailable. Check the mint and mainnet connection.");
       } else {
-        const core = r.value.snapshot;
-        set(core);
+        const core = {
+          ...r.value.snapshot,
+          holders: r.value.snapshot.holders.map((h) => ({
+            ...h,
+            owner: h.owner || h.wallet!,
+          })),
+        };
+        // Keep the last exclusions while a periodic fast load defers holders.
+        set((previous) =>
+          mini && previous?.mint === core.mint && !core.holders.length
+            ? {
+                ...previous,
+                ...core,
+                holders: previous.holders,
+                excluded: previous.excluded,
+                holderGroups: previous.holderGroups,
+              }
+            : core,
+        );
         fail("");
         enrich(!core.holders.length);
         if (
@@ -95,8 +120,15 @@ export function Token({
           if (!signal.aborted && snapshot.mint === core.mint)
             set({
               ...core,
-              holders: snapshot.holders,
-              holderGroups: snapshot.holderGroups,
+              excluded: snapshot.excluded ?? core.excluded,
+              ...("excludedInventory" in snapshot
+                ? { excludedInventory: snapshot.excludedInventory }
+                : {}),
+              holders: snapshot.holders.map((h) => ({
+                ...h,
+                owner: h.owner || h.wallet!,
+              })),
+              holderGroups: snapshot.holderGroups ?? core.holderGroups,
               suspectedBundles: snapshot.suspectedBundles,
               creator: snapshot.creator,
             });
@@ -141,7 +173,7 @@ export function Token({
         </a>
       )}
       {s ? (
-        <Workspace {...{ s, initial, mini, back, pause, enriching }} />
+        <Workspace {...{ address, s, initial, mini, back, pause, enriching }} />
       ) : (
         !error && (
           <>
@@ -154,6 +186,7 @@ export function Token({
   );
 }
 function Workspace({
+  address,
   s,
   initial,
   mini,
@@ -161,6 +194,7 @@ function Workspace({
   pause,
   enriching,
 }: {
+  address: string;
   s: Snapshot;
   initial: string[];
   mini: boolean;
@@ -220,9 +254,12 @@ function Workspace({
   const seen = useRef(new Set<string>()),
     serial = useRef(0);
   const bars = useMemo(() => history(s.candles, interval), [s, interval]);
-  const all = groups(s, feed, watch),
+  const flags = usePanelCapabilities(mini);
+  const excluded = panelExclusions(s);
+  const sellers = watch.filter((w) => !excluded.has(w));
+  const all = groups(s, feed, sellers),
     top = all.find((g) => g.kind === "top-holders"),
-    holders = s.holders.filter((h) => !h.isPoolInventory && +h.amount > 0);
+    holders = s.holders.filter((h) => !excluded.has(h.owner) && +h.amount > 0);
   const activePool = s.pool.dammV2PoolAddress ?? s.pool.poolAddress;
   const markers = useMemo(
     () => feed.trades.filter((t) => t.poolAddress === activePool),
@@ -390,7 +427,7 @@ function Workspace({
             {compact(+t.quoteAmount)} {unit(s)}
           </small>
           <p>{t.explanation || "Explanation unavailable."}</p>
-          {t.effects.pending && <small>Follow-on activity pending</small>}
+          {t.effects?.pending && <small>Follow-on activity pending</small>}
         </article>
       ))}
     </>
@@ -477,18 +514,46 @@ function Workspace({
                 ) : (
                   <Plus size={15} />
                 )}
-                {short(h.owner)}
+                {mini ? (
+                  <div style={{ textAlign: "left", overflowWrap: "anywhere" }}>
+                    {short(h.owner)}
+                    {h.label && <small> · {h.label}</small>}
+                    {flags?.sellLikelihood && <HolderMetrics holder={h} />}
+                  </div>
+                ) : (
+                  short(h.owner)
+                )}
                 <span>{percent((+h.amount / +s.supply) * 100)}</span>
               </button>
             ))}
             {!holders.length &&
               (enriching ? "Loading holders…" : "No holder data available.")}
           </div>
+          {flags?.nonSellerExclusions && excluded.size > 0 && (
+            <details>
+              <summary>Excluded ({excluded.size})</summary>
+              {[...excluded].map(([w, label]) => (
+                <p className="between" key={w} title={w}>
+                  {short(w)} <small>{label}</small>
+                </p>
+              ))}
+            </details>
+          )}
         </>
       ) : tab === "What if" ? (
         <>
           <h3>What if they sell?</h3>
-          {chosen ? (
+          {flags?.whatIfModes?.includes("instant") ? (
+            <WhatIf
+              key={sellers.join(",") + activePool}
+              address={address}
+              mint={s.mint}
+              pool={activePool}
+              wallets={sellers}
+              preferred={wallet}
+              modes={flags.whatIfModes}
+            />
+          ) : chosen ? (
             <>
               <label>
                 Seller
@@ -551,9 +616,10 @@ function Workspace({
           ) : (
             <p>Watch a holder with a known balance to run a what-if.</p>
           )}
-          {watch.some((w) => !all.some((g) => g.id === w)) && (
-            <p>Only wallets with a known positive balance are listed.</p>
-          )}
+          {!flags?.whatIfModes &&
+            watch.some((w) => !all.some((g) => g.id === w)) && (
+              <p>Only wallets with a known positive balance are listed.</p>
+            )}
         </>
       ) : (
         <>
@@ -663,6 +729,15 @@ function Workspace({
           {cash(s, cap)} <span>Dev · {enriching ? "Loading…" : dev(s)}</span>
         </div>
         {banner}
+        {flags?.safeSize && <SafeSize address={address} mint={s.mint} />}
+        {flags?.sellAlertStream && watch.length > 0 && (
+          <SellAlerts
+            key={watch.join(",")}
+            mint={s.mint}
+            watch={watch}
+            holders={holders}
+          />
+        )}
         {panel}
         <a className="primary wide" href={url} target="_blank" rel="noreferrer">
           Open full view <ArrowUpRight size={16} />

@@ -38,7 +38,12 @@ globalThis.aftershockFixture = (address) => {
     },
   };
   const holders = [482, 319, 246, 187, 151, 143, 110, 91, 85, 72, 58, 41].map(
-    (supplyShareBps) => ({
+    (supplyShareBps, i) => ({
+      label: ["Creator", "Early buyer"][i],
+      unrealizedPnlMultiple: [3.05, 0.82, 1.25, null][i % 4],
+      sellLikelihood: [72, 45, 18, null][i % 4],
+      sellLikelihoodReasons:
+        i % 4 === 3 ? [] : ["Sold a third of the observed bag."],
       owner: key(),
       amount: String(supplyShareBps * 100000),
       supplyShareBps,
@@ -72,6 +77,10 @@ globalThis.aftershockFixture = (address) => {
     pool: { price: value(price), poolAddress },
     candles,
     holders,
+    excluded: [
+      { owner: poolAddress, label: "Pool vault", exclusionKind: "pool-vault" },
+      { owner: key(), label: "Vesting", exclusionKind: "streamflow-lock" },
+    ],
   };
   function confidence(wallet) {
     const i = holders.findIndex((h) => h.owner === wallet),
@@ -155,6 +164,23 @@ globalThis.aftershockFixture = (address) => {
   }
   return (route, body) => {
     switch (route) {
+      case "engine":
+        return {
+          engine: { contractVersion: "1.2.0" },
+          capabilities: {
+            whatIfModes: ["instant", "twap", "partial"],
+            nonSellerExclusions: true,
+            sellLikelihood: true,
+            safeSize: true,
+          },
+        };
+      case "safe-size":
+        return {
+          mint,
+          maxBuySol: san ? "18.4" : "7.2",
+          maxExitSlippageBps: 500,
+          limitingScenario: "after-top-5-twap",
+        };
       case "resolve":
         return identity;
       case "live/load":
@@ -175,34 +201,52 @@ globalThis.aftershockFixture = (address) => {
         const selected = body.wallets
           ? holders.filter((h) => body.wallets.includes(h.owner))
           : holders.slice(0, body.preset === "top-5-holders" ? 5 : 10);
+        const {
+          mode = "instant",
+          chunkCount = 6,
+          durationMinutes = 5,
+          partialShareBps = 2500,
+        } = body;
+        const count = mode === "twap" ? chunkCount : 8;
         const amount =
           body.preset === "supply-share"
             ? 5e7
-            : selected.reduce((s, h) => s + Number(h.amount), 0);
+            : selected.reduce((s, h) => s + Number(h.amount), 0) *
+              (mode === "partial" ? partialShareBps / 10000 : 1);
         const reserve = san ? 6e8 : 4e8,
           ratio = (reserve / (reserve + amount)) ** 2;
         const end = price * ratio,
           quoteOut = ((price * amount * reserve) / (reserve + amount)).toFixed(
             2,
           );
-        const path = (i) => price + (end - price) * (1 - (1 - i / 8) ** 1.6);
+        const path = (i) =>
+          price + (end - price) * (1 - (1 - i / count) ** 1.6);
         return {
           mint,
           poolAddress,
           quoteMethod,
+          mode,
+          chunkCount,
+          durationMinutes,
+          partialShareBps,
           before: levels(price),
           after: levels(end),
           percentMoveBps: Math.round((ratio - 1) * 10000),
           quoteOut,
           quoteAsset: "SOL",
           solOut: quoteOut,
-          candles: Array.from({ length: 8 }, (_, i) => ({
+          candles: Array.from({ length: count }, (_, i) => ({
             open: value(path(i)),
             close: value(path(i + 1)),
             high: value(path(i) * 1.003),
             low: value(path(i + 1) * 0.997),
             source: "projected",
-            t: candles.at(-1).t + 300 * (i + 1),
+            t:
+              candles.at(-1).t +
+              Math.round(
+                (mode === "twap" ? (durationMinutes * 60) / count : 300) *
+                  (i + 1),
+              ),
           })),
         };
       }
