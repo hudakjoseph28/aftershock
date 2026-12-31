@@ -3,6 +3,7 @@
     demo = script?.dataset.aftershock === "demo";
   if (demo && !script.isConnected) return;
   const client = globalThis.aftershockClient;
+  const pump = !demo && client.isPump(location.hostname);
   let base = demo ? location.origin : client.base,
     current,
     session;
@@ -43,8 +44,7 @@
     collapse = btn(
       "−",
       () => {
-        main.hidden = !main.hidden;
-        collapse.textContent = main.hidden ? "+" : "−";
+        setCollapsed(!main.hidden);
         fit();
       },
       "icon",
@@ -56,10 +56,21 @@
     div("mark"),
     el("strong", "grow", "Aftershock"),
     badge,
-    btn("↻", () => start(current), "icon", "Refresh analysis"),
+    btn("↻", () => start(current), "icon refresh", "Refresh analysis"),
     collapse,
   );
-  const box = el("section", demo ? "demo" : "", bar, main);
+  const box = el("section", demo ? "demo" : pump ? "pump" : "", bar, main);
+  function setCollapsed(hidden) {
+    main.hidden = hidden;
+    collapse.textContent = hidden ? "+" : "−";
+    collapse.setAttribute("aria-expanded", String(!hidden));
+    collapse.setAttribute(
+      "aria-label",
+      hidden ? "Expand Aftershock" : "Collapse Aftershock",
+    );
+  }
+  box.hidden = true;
+  setCollapsed(pump && innerWidth <= 760);
   shadow.append(css, box);
   (demo ? script.parentElement : document.body).append(host);
   function position(x, y) {
@@ -991,6 +1002,9 @@
       clearInterval(timer);
       session?.abort();
       observer.disconnect();
+      routeObserver?.disconnect();
+      window.navigation?.removeEventListener("currententrychange", sync);
+      window.removeEventListener("popstate", sync);
       window.removeEventListener("resize", fit);
       emit("project", null);
       return;
@@ -1003,8 +1017,20 @@
       start(address);
     }
   }
-  let timer;
+  let timer, routeObserver;
   function init() {
+    if (pump) {
+      // Chrome fires currententrychange for pushState and replaceState across worlds.
+      window.navigation?.addEventListener("currententrychange", sync);
+      window.addEventListener("popstate", sync);
+      let lastUrl = location.href;
+      routeObserver = new MutationObserver(() => {
+        if (lastUrl === location.href) return;
+        lastUrl = location.href;
+        sync();
+      });
+      routeObserver.observe(document.body, { childList: true, subtree: true });
+    }
     sync();
     timer = setInterval(sync, 450);
   }

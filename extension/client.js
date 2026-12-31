@@ -1,9 +1,15 @@
 (() => {
   const base = "http://127.0.0.1:5321";
+  const isPump = (hostname) =>
+    hostname === "pump.fun" || hostname.endsWith(".pump.fun");
   function detect(url) {
     const { hostname, pathname, searchParams } = new URL(url);
     const on = (domain) =>
       hostname === domain || hostname.endsWith("." + domain);
+    if (isPump(hostname))
+      return (
+        pathname.match(/^\/coin\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/)?.[1] ?? ""
+      );
     let match;
     if (
       on("axiom.trade") &&
@@ -278,6 +284,7 @@
   const panelClient = {
     base,
     detect,
+    isPump,
     request,
     modeFields,
     projection,

@@ -13,7 +13,9 @@
         "*://*.axiom.trade/*",
         "*://*.fomo.family/*",
         "*://*.dexscreener.com/*",
-        "*://*.gmgn.ai/*"
+        "*://*.gmgn.ai/*",
+        "https://pump.fun/*",
+        "https://*.pump.fun/*"
       ],
       "world": "MAIN",
       "run_at": "document_start",
@@ -26,7 +28,9 @@
         "*://*.axiom.trade/*",
         "*://*.fomo.family/*",
         "*://*.dexscreener.com/*",
-        "*://*.gmgn.ai/*"
+        "*://*.gmgn.ai/*",
+        "https://pump.fun/*",
+        "https://*.pump.fun/*"
       ],
       "js": [
         "client.js",
@@ -41,7 +45,9 @@
         "*://*.axiom.trade/*",
         "*://*.fomo.family/*",
         "*://*.dexscreener.com/*",
-        "*://*.gmgn.ai/*"
+        "*://*.gmgn.ai/*",
+        "https://pump.fun/*",
+        "https://*.pump.fun/*"
       ],
       "resources": [
         "panel.css"

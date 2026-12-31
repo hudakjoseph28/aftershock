@@ -9,10 +9,11 @@ Read-only Solana analysis and in-panel alerts. The extension has no wallet conne
 3. Pin Aftershock from the Chrome extensions menu. The toolbar popup sets the API base URL. The default is `http://127.0.0.1:5321`. For a different server, enter the trusted HTTP(S) base without /v1 and grant Chrome access to that host. The website for **Open full view** should be available at the same base. Only public addresses and analysis requests are sent, with credentials omitted.
 4. Refresh already open terminal tabs once after installation or an extension reload. Subsequent in-app token changes are detected automatically.
 
-Supported Solana routes include Axiom /token/, /meme/ and /t/, Dexscreener /solana/, GMGN /sol/token/ (including referral prefixes), and fomo /tokens/solana/ and /x/solana/. The API resolves the original path address including lowercase shares and pinned pairs. A redirect to a non-token page hides the panel.
+Supported Solana routes include Axiom /token/, /meme/ and /t/, Dexscreener /solana/, GMGN /sol/token/ (including referral prefixes), fomo /tokens/solana/ and /x/solana/, and pump.fun /coin/ (including subdomains). The API resolves the original path address including lowercase shares and pinned pairs. A redirect to a non-token page hides the panel.
 
 ## Use
 
+- On pump.fun, the panel opens below the header on the left and starts collapsed on narrow screens. Use **+** to expand it.
 - Drag the header to reposition. Use − to collapse, ↻ to reload the snapshot, or **Clear** to remove a projection.
 - Select **Top 5**, **Top 10**, or **5% supply**. Click a wallet address or drag it onto the chart for a full-bag simulation. Pink candles show a mechanical scenario, not a forecast.
 - Click the confidence score for reasons, trades and SOL transfers. Scores of 80–100 look safe, 40–79 are mixed and 0–39 are concerning. Unknown means insufficient evidence.
