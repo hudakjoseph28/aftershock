@@ -4,7 +4,6 @@ import {
   TokenDecimal,
 } from "@meteora-ag/dynamic-bonding-curve-sdk";
 import { getPriceFromSqrtPrice as getDammPriceFromSqrtPrice } from "@meteora-ag/cp-amm-sdk";
-import { getMint } from "@solana/spl-token";
 import type { PoolState } from "./contract";
 import { atomsToUi, curveProgressBps, decimalToUi } from "./amounts";
 import {
@@ -15,7 +14,7 @@ import {
 } from "./constants";
 import { readCache, readFreshCache, writeCache } from "./cache";
 import { getDammClient, getDbcClient } from "./clients";
-import { ensureMainnet } from "./rpc";
+import { ensureMainnet, withRpcRetry } from "./rpc";
 import type { ResolvedLiveMarket, SectionFreshness } from "./types";
 import { lookupPair, orientedPool } from "./discover";
 import {
@@ -37,9 +36,10 @@ async function mintInfo(mint: string): Promise<{
   supply: bigint;
   programId: PublicKey;
 }> {
-  const connection = await ensureMainnet();
   const key = new PublicKey(mint);
-  const account = await connection.getAccountInfo(key);
+  const account = await withRpcRetry(async () =>
+    (await ensureMainnet()).getAccountInfo(key),
+  );
   if (!account) {
     throw new Error(`Mint ${mint} was not found.`);
   }
@@ -50,10 +50,14 @@ async function mintInfo(mint: string): Promise<{
   ) {
     throw new Error(`Account ${mint} is not a token mint.`);
   }
-  const mintAccount = await getMint(connection, key, "confirmed", programId);
+  // SPL Mint layout: mintAuthorityOption u32 + mintAuthority 32 + supply u64 + decimals u8.
+  const data = account.data;
+  if (data.length < 82) {
+    throw new Error(`Account ${mint} is not a token mint.`);
+  }
   return {
-    decimals: mintAccount.decimals,
-    supply: mintAccount.supply,
+    decimals: data.readUInt8(44),
+    supply: data.readBigUInt64LE(36),
     programId,
   };
 }

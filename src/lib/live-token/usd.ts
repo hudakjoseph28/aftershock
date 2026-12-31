@@ -14,7 +14,7 @@ function finiteUsd(value: unknown): number | undefined {
 async function coinGeckoSolUsd(): Promise<number | undefined> {
   const response = await fetchJson(
     "https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd",
-    { timeoutMs: 6_000 },
+    { timeoutMs: 4_000 },
   );
   if (response.status !== 200 || !response.body || typeof response.body !== "object") {
     return undefined;
@@ -24,7 +24,7 @@ async function coinGeckoSolUsd(): Promise<number | undefined> {
 
 async function coinbaseSolUsd(): Promise<number | undefined> {
   const response = await fetchJson("https://api.coinbase.com/v2/prices/SOL-USD/spot", {
-    timeoutMs: 6_000,
+    timeoutMs: 4_000,
   });
   if (response.status !== 200 || !response.body || typeof response.body !== "object") {
     return undefined;

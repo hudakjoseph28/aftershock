@@ -13,6 +13,9 @@ export interface DiscoveredPool {
   dex: string;
   baseMint: string;
   quoteMint: string;
+  baseName?: string;
+  baseSymbol?: string;
+  quoteName?: string;
   quoteSymbol?: string;
   liquidityUsd: number;
   priceNative?: string;
@@ -49,6 +52,9 @@ function parseDexPair(row: unknown): DiscoveredPool | null {
     dex: asString(pair.dexId) ?? "unknown",
     baseMint,
     quoteMint,
+    baseName: asString(base?.name),
+    baseSymbol: asString(base?.symbol),
+    quoteName: asString(quote?.name),
     quoteSymbol: quoteSymbolOf(quoteMint, asString(quote?.symbol)),
     liquidityUsd: asNumber(liquidity?.usd) ?? 0,
     priceNative: asString(pair.priceNative) ?? asNumber(pair.priceNative)?.toString(),
@@ -105,11 +111,29 @@ function parseGeckoPool(row: unknown): DiscoveredPool | null {
   };
 }
 
+const dexTokenMemo = new Map<string, { at: number; promise: Promise<DiscoveredPool[]> }>();
+const DEX_TOKEN_MEMO_MS = 60_000;
+
 export async function dexscreenerTokenPools(
   mint: string,
 ): Promise<DiscoveredPool[]> {
+  const memo = dexTokenMemo.get(mint);
+  if (memo && Date.now() - memo.at < DEX_TOKEN_MEMO_MS) {
+    return memo.promise;
+  }
+  const promise = dexscreenerTokenPoolsUncached(mint).catch((error) => {
+    dexTokenMemo.delete(mint);
+    throw error;
+  });
+  dexTokenMemo.set(mint, { at: Date.now(), promise });
+  return promise;
+}
+
+async function dexscreenerTokenPoolsUncached(
+  mint: string,
+): Promise<DiscoveredPool[]> {
   const response = await fetchJsonRetry(`${DEXSCREENER_TOKEN_BASE}/${mint}`, {
-    timeoutMs: 10_000,
+    timeoutMs: 4_000,
   });
   if (response.status !== 200) {
     return [];
@@ -123,7 +147,7 @@ export async function dexscreenerPair(
   address: string,
 ): Promise<DiscoveredPool | null> {
   const response = await fetchJsonRetry(`${DEXSCREENER_PAIR_BASE}/${address}`, {
-    timeoutMs: 10_000,
+    timeoutMs: 4_000,
   });
   if (response.status !== 200) {
     return null;
@@ -137,7 +161,7 @@ export async function dexscreenerPair(
 export async function geckoTokenPools(mint: string): Promise<DiscoveredPool[]> {
   const response = await fetchJsonRetry(
     `${GECKO_TOKEN_POOLS_BASE}/${mint}/pools`,
-    { timeoutMs: 10_000 },
+    { timeoutMs: 4_000 },
   );
   if (response.status !== 200) {
     return [];
@@ -151,7 +175,7 @@ export async function geckoTokenPools(mint: string): Promise<DiscoveredPool[]> {
 
 export async function geckoPool(address: string): Promise<DiscoveredPool | null> {
   const response = await fetchJsonRetry(`${GECKO_POOL_BASE}/${address}`, {
-    timeoutMs: 10_000,
+    timeoutMs: 4_000,
   });
   if (response.status !== 200) {
     return null;
@@ -185,6 +209,9 @@ export function orientedPool(
       ...pool,
       baseMint: pool.quoteMint,
       quoteMint: pool.baseMint,
+      baseName: pool.quoteName,
+      baseSymbol: pool.quoteSymbol,
+      quoteName: pool.baseName,
       quoteSymbol: quoteSymbolOf(pool.baseMint),
       baseReserve: pool.quoteReserve,
       quoteReserve: pool.baseReserve,
@@ -242,18 +269,8 @@ export async function discoverPools(mint: string): Promise<{
       // Keep Dexscreener rows when GeckoTerminal is rate-limited.
     }
   }
-  if (pools.length === 0) {
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    try {
-      const gecko = await geckoTokenPools(mint);
-      if (gecko.length > 0) {
-        sources.push("geckoterminal");
-        pools = gecko;
-      }
-    } catch {
-      // Leave the empty list so the caller can return no-pool.
-    }
-  }
+  // The old 1.2s pause + second GeckoTerminal retry is gone: it added latency
+  // to every coin that neither source listed.
   const oriented = pools.map((pool) => orientedPool(pool, mint));
   const seen = new Set<string>();
   const unique: DiscoveredPool[] = [];
@@ -314,4 +331,45 @@ export async function recoverCanonicalAddress(
     return null;
   }
   return null;
+}
+
+export interface DexscreenerSearchHit {
+  kind: "pair" | "mint";
+  pool: DiscoveredPool;
+  pools: DiscoveredPool[];
+}
+
+/**
+ * One Dexscreener search call that works for a mint OR a pair address, including
+ * lowercased share-URL addresses. Used as the fast path when RPC is slow.
+ */
+export async function dexscreenerSearch(
+  address: string,
+): Promise<DexscreenerSearchHit | null> {
+  const lower = address.toLowerCase();
+  try {
+    const response = await fetchJsonRetry(
+      `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(address)}`,
+      { timeoutMs: 4_000 },
+      1,
+    );
+    if (response.status !== 200) return null;
+    const body = asRecord(response.body);
+    const rows = Array.isArray(body?.pairs) ? body.pairs : [];
+    const pools = rows
+      .map(parseDexPair)
+      .filter((row): row is DiscoveredPool => Boolean(row));
+    const asPair = pools.find((pool) => pool.poolAddress.toLowerCase() === lower);
+    if (asPair) return { kind: "pair", pool: asPair, pools: [asPair] };
+    const asBase = pools.filter((pool) => pool.baseMint.toLowerCase() === lower);
+    if (asBase.length > 0) return { kind: "mint", pool: asBase[0], pools: asBase };
+    const asQuote = pools.filter((pool) => pool.quoteMint.toLowerCase() === lower);
+    if (asQuote.length > 0) {
+      const oriented = asQuote.map((pool) => orientedPool(pool, pool.quoteMint));
+      return { kind: "mint", pool: oriented[0], pools: oriented };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

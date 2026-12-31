@@ -164,7 +164,9 @@ async function loadCoreBundle(
   }
 
   const work = (async () => {
+    const started = Date.now();
     const built = await buildCoreSnapshot(req);
+    console.info(`[timing] load ${req.address.trim()} ${Date.now() - started}ms ok=${built.ok}`);
     if (built.ok) {
       writeCache(key, built.value, "mainnet-core");
     }

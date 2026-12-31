@@ -23,7 +23,9 @@ import type { ResolvedLiveMarket } from "./types";
 import { isContractAddress, normalizeAddress } from "./address";
 import { readFreshCache, writeCache } from "./cache";
 import {
+  dexscreenerTokenPools,
   discoverPools,
+  dexscreenerSearch,
   lookupPair,
   mintFromPool,
   orientedPool,
@@ -275,12 +277,14 @@ async function resolveGeneric(params: {
   mint: string;
   pinnedPool?: string;
 }): Promise<DrydockResult<ResolvedLiveMarket>> {
-  const identity = await mintIdentity(params.mint);
+  const [identity, discovered, curve] = await Promise.all([
+    mintIdentity(params.mint),
+    discoverPools(params.mint),
+    readPumpfunCurveForMint(params.mint).catch(() => null),
+  ]);
   if (!identity) {
     return unknown("Address is not a Solana mint or pool.");
   }
-
-  const discovered = await discoverPools(params.mint);
   const sources = ["rpc", ...discovered.sources];
   let pools = discovered.pools;
   let pinned = params.pinnedPool
@@ -295,7 +299,6 @@ async function resolveGeneric(params: {
     }
   }
 
-  const curve = await readPumpfunCurveForMint(params.mint);
   if (curve && !curve.complete) {
     const curvePool: DiscoveredPool = {
       poolAddress: curve.curveAddress,
@@ -332,13 +335,13 @@ async function resolveGeneric(params: {
     (primary.baseReserve && primary.quoteReserve) ||
       (curve && !curve.complete),
   );
-  const quoteMethod: QuoteMethod = await pickQuoteMethod({
-    venue,
-    mint: params.mint,
-    quoteMint: primary.quoteMint,
-    probeAtoms: BigInt(10) ** BigInt(Math.max(identity.decimals, 0)),
-    hasReserves,
-  });
+  // Resolve only labels the method. Probing Jupiter here cost 1-3 upstream
+  // calls per resolve; the actual sell quote still tries the aggregator first
+  // and falls back to constant-product, and reports the method it used.
+  const quoteMethod: QuoteMethod =
+    venue === "pumpfun-curve" && !hasReserves ? "aggregator" : "aggregator";
+  void pickQuoteMethod;
+  void hasReserves;
 
   return {
     ok: true,
@@ -357,9 +360,68 @@ async function resolveGeneric(params: {
       sources,
       pools: poolRows(pools),
       discoveredPrimary: primary,
+      decimals: identity.decimals,
+      name: primary.baseName,
+      symbol: primary.baseSymbol,
     },
   };
 }
+
+/**
+ * Dexscreener-first fallback for when mainnet RPC cannot answer (rate limits,
+ * timeouts). One Dexscreener search identifies a mint or pair, including
+ * lowercased share-URL addresses. Decimals come from the mint account when RPC
+ * recovers, otherwise from the cache, otherwise from pump.fun's fixed 6.
+ */
+async function resolveViaDexscreener(
+  trimmed: string,
+): Promise<DrydockResult<ResolvedLiveMarket> | null> {
+  const hit = await dexscreenerSearch(trimmed);
+  if (!hit) return null;
+  const mint = hit.kind === "pair" ? mintFromPool(hit.pool) : hit.pool.baseMint;
+  const pools = hit.kind === "pair" ? [hit.pool] : hit.pools;
+  const oriented = pools.map((pool) => orientedPool(pool, mint));
+  const pinned = hit.kind === "pair" ? hit.pool.poolAddress : undefined;
+  const primary = pickPrimaryPool(oriented, pinned) ?? oriented[0];
+  if (!primary) return null;
+
+  let decimals = decimalsByMintFallback.get(mint);
+  if (decimals === undefined) {
+    try {
+      const identity = await mintIdentity(mint);
+      if (identity) decimals = identity.decimals;
+    } catch {
+      // RPC still unavailable.
+    }
+  }
+  if (decimals === undefined && mint.endsWith("pump")) decimals = 6;
+
+  const inputKind: InputKind = hit.kind === "pair" ? "pair" : "mint";
+  return {
+    ok: true,
+    value: {
+      pastedAddress: trimmed,
+      inputAddress: trimmed,
+      inputKind,
+      mint,
+      activePoolAddress: pinned ?? primary.poolAddress,
+      activeVenue: "generic",
+      migrated: null,
+      quoteMint: primary.quoteMint,
+      quoteSymbol: primary.quoteSymbol,
+      dex: primary.dex,
+      quoteMethod: "aggregator",
+      sources: ["dexscreener"],
+      pools: poolRows(oriented),
+      discoveredPrimary: primary,
+      decimals,
+      name: primary.baseName,
+      symbol: primary.baseSymbol,
+    },
+  };
+}
+
+const decimalsByMintFallback = new Map<string, number>();
 
 async function canonicalize(raw: string): Promise<string | null> {
   const address = normalizeAddress(raw);
@@ -527,8 +589,24 @@ async function classifyAndResolve(
     ) {
       return unknown("Address is not a Solana mint or pool.");
     }
-    const dbc = await tryDbcMint(pastedAddress, pastedAddress, "mint");
-    if (dbc) return dbc;
+    const dexPoolsPromise = dexscreenerTokenPools(pastedAddress).catch(
+      () => [] as DiscoveredPool[],
+    );
+    const dexPools = await Promise.race([
+      dexPoolsPromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_500)),
+    ]);
+    // Max, for example, lists a small Meteora DLMM pool next to its main
+    // PumpSwap pool, so judge by the deepest pool rather than any pool.
+    const deepest = Array.isArray(dexPools)
+      ? [...dexPools].sort((x, y) => y.liquidityUsd - x.liquidityUsd)[0]
+      : undefined;
+    const listedOffMeteora =
+      Boolean(deepest) && !deepest!.dex.toLowerCase().includes("meteora");
+    if (!listedOffMeteora) {
+      const dbc = await tryDbcMint(pastedAddress, pastedAddress, "mint");
+      if (dbc) return dbc;
+    }
     return resolveGeneric({
       pastedAddress,
       inputKind: "mint",
@@ -571,6 +649,46 @@ export async function resolveLiveAddress(
   }
 
   const work = (async (): Promise<DrydockResult<ResolvedLiveMarket>> => {
+    let resolved: DrydockResult<ResolvedLiveMarket>;
+    try {
+      resolved = await resolveViaRpc(trimmed);
+    } catch (error) {
+      resolved = fail(
+        "invalid-request",
+        error instanceof Error ? error.message : "Mainnet RPC read failed.",
+        "address",
+      );
+    }
+    if (!resolved.ok) {
+      const fallback = await resolveViaDexscreener(trimmed).catch(() => null);
+      if (fallback?.ok) {
+        console.info(`[resolve] RPC path failed for ${trimmed}; used Dexscreener-first fallback`);
+        resolved = fallback;
+      }
+    }
+    if (resolved.ok) {
+      resolved.value.pastedAddress = trimmed;
+      resolved.value.inputAddress = trimmed;
+      if (resolved.value.decimals !== undefined) {
+        decimalsByMintFallback.set(resolved.value.mint, resolved.value.decimals);
+      }
+      // Only cache complete answers for the full TTL. A fallback answer without
+      // decimals is kept briefly so the next call can fill it in.
+      if (resolved.value.decimals !== undefined || resolved.value.activeVenue !== "generic") {
+        writeCache(cacheKey, resolved.value, "resolve");
+      }
+    }
+    return resolved;
+  })().finally(() => pendingResolve.delete(cacheKey));
+
+  pendingResolve.set(cacheKey, work);
+  return work;
+}
+
+async function resolveViaRpc(
+  trimmed: string,
+): Promise<DrydockResult<ResolvedLiveMarket>> {
+  {
     let canonical = trimmed;
     if (!isContractAddress(trimmed)) {
       const recovered = await recoverCanonicalAddress(trimmed);
@@ -585,17 +703,8 @@ export async function resolveLiveAddress(
       }
       canonical = found;
     }
-    const resolved = await classifyAndResolve(canonical);
-    if (resolved.ok) {
-      resolved.value.pastedAddress = trimmed;
-      resolved.value.inputAddress = trimmed;
-      writeCache(cacheKey, resolved.value, "resolve");
-    }
-    return resolved;
-  })().finally(() => pendingResolve.delete(cacheKey));
-
-  pendingResolve.set(cacheKey, work);
-  return work;
+    return classifyAndResolve(canonical);
+  }
 }
 
 export async function resolveAddressIdentity(rawAddress: string) {

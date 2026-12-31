@@ -31,12 +31,22 @@ export interface ResolveValue {
   sources: string[];
 }
 
+const resolveValueCache = new Map<string, { at: number; value: ResolveValue }>();
+const RESOLVE_VALUE_TTL_MS = 600_000;
+const decimalsByMint = new Map<string, number>();
+
 export async function resolveAddress(
   req: ResolveRequest,
 ): Promise<DrydockResult<ResolveValue>> {
   if (!req?.address || typeof req.address !== "string") {
     return fail("invalid-request", "address is required", "address");
   }
+  const cacheKey = req.address.trim();
+  const hit = resolveValueCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < RESOLVE_VALUE_TTL_MS) {
+    return ok(hit.value);
+  }
+  const started = Date.now();
   const resolved = await resolveLiveAddress(req.address);
   if (!resolved.ok) {
     if (resolved.error.code === "unknown-address") {
@@ -49,19 +59,44 @@ export async function resolveAddress(
     return resolved;
   }
   const market = resolved.value;
-  let decimals = market.decimals ?? 0;
-  try {
-    decimals = (await mintInfo(market.mint)).decimals;
-  } catch {
-    // Keep the resolved default when mint metadata cannot be read.
+
+  // Decimals: prefer the value resolve already read from the mint account.
+  // Only re-read when it is missing, and never report 0 just because a read
+  // failed (a rate-limited RPC used to turn 6-decimal mints into decimals 0).
+  let decimals: number | undefined = market.decimals;
+  if (decimals === undefined) {
+    try {
+      decimals = (await mintInfo(market.mint)).decimals;
+    } catch {
+      decimals = undefined;
+    }
   }
-  const metadata = await loadTokenMetadata(null, market.mint, market.dbcPoolAddress);
-  return ok({
+  if (decimals === undefined) {
+    decimals = decimalsByMint.get(market.mint);
+  }
+  if (decimals === undefined) {
+    return fail(
+      "invalid-request",
+      "Token decimals could not be read right now. Try again in a moment.",
+      "address",
+    );
+  }
+
+  // Names: Dexscreener already returned them during discovery. Only fall back
+  // to the on-chain metadata read (which also fetches the image URI) when not.
+  let name = market.name;
+  let symbol = market.symbol;
+  if (!name && !symbol) {
+    const metadata = await loadTokenMetadata(null, market.mint, market.dbcPoolAddress);
+    name = metadata.metadata.name;
+    symbol = metadata.metadata.symbol;
+  }
+  const value: ResolveValue = {
     inputAddress: req.address.trim(),
     inputKind: market.inputKind,
     mint: market.mint,
-    name: metadata.metadata.name,
-    symbol: metadata.metadata.symbol,
+    name,
+    symbol,
     decimals,
     primaryPool: {
       poolAddress: market.activePoolAddress,
@@ -82,5 +117,10 @@ export async function resolveAddress(
           ],
     quoteMethod: market.quoteMethod,
     sources: market.sources,
-  });
+  };
+  const entry = { at: Date.now(), value };
+  resolveValueCache.set(cacheKey, entry);
+  decimalsByMint.set(market.mint, decimals);
+  console.info(`[timing] resolve ${cacheKey} ${Date.now() - started}ms`);
+  return ok(value);
 }

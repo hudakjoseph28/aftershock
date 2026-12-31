@@ -43,7 +43,7 @@ globalThis.aftershockClient = (() => {
         redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(28000),
+        signal: AbortSignal.timeout(45000),
       });
     } catch (e) {
       return {

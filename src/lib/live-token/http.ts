@@ -3,22 +3,22 @@ import { fetchJson } from "./rpc";
 export async function fetchJsonRetry(
   url: string,
   init?: RequestInit & { timeoutMs?: number },
-  attempts = 4,
+  attempts = 2,
 ): Promise<{ status: number; body: unknown; retryAfterMs: number | null }> {
   let last: { status: number; body: unknown; retryAfterMs: number | null } | null =
     null;
   let lastError: unknown;
   for (let i = 0; i < attempts; i += 1) {
     try {
-      const response = await fetchJson(url, init);
+      const response = await fetchJson(url, { timeoutMs: 4_000, ...init });
       last = response;
       if (response.status !== 429 && response.status < 500) {
         return response;
       }
       const wait =
         response.retryAfterMs && response.retryAfterMs > 0
-          ? Math.min(response.retryAfterMs, 8_000)
-          : 400 * 2 ** i;
+          ? Math.min(response.retryAfterMs, 1_000)
+          : 300 * 2 ** i;
       await new Promise((resolve) => setTimeout(resolve, wait));
     } catch (error) {
       lastError = error;

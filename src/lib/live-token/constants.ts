@@ -74,5 +74,5 @@ export const GECKO_TOKEN_POOLS_BASE =
 export const GECKO_POOL_BASE =
   "https://api.geckoterminal.com/api/v2/networks/solana/pools";
 export const JUPITER_QUOTE_URL = "https://lite-api.jup.ag/swap/v1/quote";
-export const RESOLVE_CACHE_MS = 15_000;
+export const RESOLVE_CACHE_MS = 600_000;
 export const QUOTE_CACHE_MS = 5_000;
