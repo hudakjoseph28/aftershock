@@ -24,11 +24,16 @@ import { loadPoolState } from "./pool";
 import { loadCandles } from "./candles";
 import { loadHolders } from "./holders";
 import { loadTokenMetadata } from "./metadata";
-import { loadLaunchEvidence } from "./creator";
+import { loadLaunchEvidence, type LaunchEvidence } from "./creator";
 import { loadSuspectedBundles } from "./bundles";
 import { getDbcClient } from "./clients";
 import { loadSolUsd, marketCapUsd, quoteUsdPrice } from "./usd";
 import { readFreshCache, writeCache } from "./cache";
+import {
+  ROUTE_BUDGET_MS,
+  startDeadline,
+  withDeadline,
+} from "@/lib/engine/deadline";
 import { isSampleMint } from "./samples";
 import {
   applyEnrichment,
@@ -42,6 +47,7 @@ import {
 import type {
   LiveTokenLoadValue,
   LiveTokenPollValue,
+  HolderLoad,
 } from "./types";
 
 const pendingCore = new Map<string, Promise<DrydockResult<SnapshotBundle>>>();
@@ -84,7 +90,14 @@ async function buildCoreSnapshot(
   const client = market.dbcPoolAddress ? await getDbcClient() : null;
   const interval = req.candleIntervalSeconds ?? DEFAULT_CANDLE_INTERVAL_SECONDS;
   const [candles, metadata, solUsd] = await Promise.all([
-    loadCandles(market, interval, req.candleLimit),
+    withDeadline(loadCandles(market, interval, req.candleLimit), 7_000, {
+      candles: [],
+      freshness: {
+        status: "unknown",
+        fetchedAtUnix: null,
+        reason: "Candle lookup ran out of time. Try again in a moment.",
+      },
+    } as unknown as Awaited<ReturnType<typeof loadCandles>>),
     loadTokenMetadata(client, market.mint, market.dbcPoolAddress),
     loadSolUsd(),
   ]);
@@ -181,16 +194,23 @@ async function loadCoreBundle(
 async function buildEnrichment(
   req: LoadLiveTokenRequest,
 ): Promise<DrydockResult<LiveTokenLoadValue>> {
-  const core = await loadCoreBundle(req);
+  const enrichDeadline = startDeadline(ROUTE_BUDGET_MS);
+  // Start the core snapshot and the resolve together, and kick off holder and
+  // bundle reads as soon as the market is resolved, in parallel with the core
+  // snapshot, so enrichment is not left with only the leftover budget.
+  const corePromise = loadCoreBundle(req);
+  const resolved = await resolveLiveAddress(req.address);
+  const market = resolved.ok ? resolved.value : null;
+  const launchEarly = market ? loadLaunchEvidence(market).catch(() => null) : null;
+  const core = await corePromise;
   if (!core.ok) {
     return core;
   }
-
-  const resolved = await resolveLiveAddress(req.address);
-  if (!resolved.ok) {
-    return resolved;
+  if (!resolved.ok || !market) {
+    return resolved.ok
+      ? fail("unknown-mint", "Address could not be resolved.", "address")
+      : resolved;
   }
-  const market = resolved.value;
 
   let loaded;
   try {
@@ -203,20 +223,65 @@ async function buildEnrichment(
     );
   }
 
-  const launch = await loadLaunchEvidence(market);
+  // Holders do not depend on the creator lookup, so start them immediately.
+  const holdersEarly = loadHolders(
+    { ...market, creator: market.creator },
+    loaded.decimals,
+    loaded.supplyAtoms,
+  ).catch(() => null);
+
+  // Enrichment is lazy but must still answer quickly. Each section gets the
+  // remaining route budget; anything unfinished stays unknown and the response
+  // is flagged partial. The underlying reads keep going and fill their caches.
+  const launch = await withDeadline(
+    launchEarly ?? loadLaunchEvidence(market),
+    Math.min(6_000, enrichDeadline.remainingMs()),
+    null,
+  );
+  const launchEvidence: LaunchEvidence = launch ?? {
+    creator: {
+      status: "unknown",
+      source: "unknown",
+      holdingStatus: "unknown",
+      evidence: ["Creator lookup ran out of time."],
+    },
+    sameSlotBuyers: [],
+  };
   const holderMarket = {
     ...market,
-    creator: launch.creator.status === "known" ? launch.creator.wallet : undefined,
+    creator:
+      launchEvidence.creator.status === "known"
+        ? launchEvidence.creator.wallet
+        : undefined,
   };
-  const [holders, suspectedBundles] = await Promise.all([
-    loadHolders(holderMarket, loaded.decimals, loaded.supplyAtoms),
-    loadSuspectedBundles(
-      market,
-      launch.sameSlotBuyers,
-      launch.creator.wallet,
-      loaded.decimals,
+  const [holdersResult, bundlesResult] = await Promise.all([
+    withDeadline(
+      holdersEarly ?? loadHolders(holderMarket, loaded.decimals, loaded.supplyAtoms),
+      enrichDeadline.remainingMs(),
+      null,
+    ),
+    withDeadline(
+      loadSuspectedBundles(
+        market,
+        launchEvidence.sameSlotBuyers,
+        launchEvidence.creator.wallet,
+        loaded.decimals,
+      ),
+      enrichDeadline.remainingMs(),
+      null,
     ),
   ]);
+  const enrichPartial = !launch || !holdersResult || !bundlesResult;
+  const holders: HolderLoad = holdersResult ?? {
+    holders: [],
+    inventory: [],
+    freshness: {
+      status: "unknown",
+      fetchedAtUnix: null,
+      reason: "Holder lookup ran out of time. Try again in a moment.",
+    },
+  };
+  const suspectedBundles = bundlesResult ?? [];
 
   const enrichment: LiveEnrichment = {
     mint: market.mint,
@@ -229,21 +294,29 @@ async function buildEnrichment(
       holders.inventory,
       core.value.snapshot.supply,
     ),
-    creator: launch.creator,
+    creator: launchEvidence.creator,
     suspectedBundles,
     imageUrl: holders.imageUrl,
     totalHolders: holders.totalHolders,
     holdersFreshness: holders.freshness,
   };
-  writeCache(enrichmentCacheKey(market.mint), enrichment, "mainnet-enrichment");
+  if (!enrichPartial) {
+    writeCache(enrichmentCacheKey(market.mint), enrichment, "mainnet-enrichment");
+  }
 
   const merged = applyEnrichment(core.value, enrichment);
-  writeCache(coreCacheKey(req), merged, "mainnet-enriched");
+  if (!enrichPartial) {
+    writeCache(coreCacheKey(req), merged, "mainnet-enriched");
+  }
+  console.info(
+    `[timing] enrich ${req.address.trim()} ${Date.now() - enrichDeadline.startedAt}ms partial=${enrichPartial}`,
+  );
 
   return ok({
     engine: LIVE_TOKEN_ENGINE,
     snapshot: merged.snapshot,
     freshness: merged.freshness,
+    partial: enrichPartial,
   });
 }
 

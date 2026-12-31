@@ -12,6 +12,13 @@ import { asNumber } from "@/lib/market-tape/numbers";
 import type { TapeTrade } from "@/lib/market-tape/types";
 import { computeWalletFlow } from "@/lib/token-analytics/pnl";
 import { classifyFunding } from "./funding";
+import {
+  mapWithConcurrency,
+  ROUTE_BUDGET_MS,
+  startDeadline,
+  withDeadline,
+} from "@/lib/engine/deadline";
+import { readFreshCache, writeCache } from "@/lib/live-token/cache";
 import { resolveConfidenceMarket, type ConfidenceInputKind } from "./identity";
 import { traceRecycling } from "./recycle";
 import { scoreWallet, type ScoredWallet, type WalletFactorInputs } from "./score";
@@ -29,7 +36,18 @@ export interface WalletConfidenceRequest {
   wallets?: string[] | string;
 }
 
+const WALLET_EVIDENCE_CACHE_MS = 5 * 60 * 1000;
+
+function readWalletCache<T>(key: string): T | null {
+  return readFreshCache<T>(key, WALLET_EVIDENCE_CACHE_MS)?.value ?? null;
+}
+
+function writeWalletCache<T>(key: string, value: T): void {
+  writeCache(key, value, "wallet-confidence");
+}
+
 export interface WalletConfidenceResponse {
+  partial?: boolean;
   engine: EngineMeta;
   mint: string;
   inputKind: ConfidenceInputKind;
@@ -258,7 +276,21 @@ export async function loadWalletConfidence(
     );
   }
 
-  const resolved = await resolveConfidenceMarket(address);
+  const deadline = startDeadline(ROUTE_BUDGET_MS);
+  let partial = false;
+
+  const resolved = await withDeadline(
+    resolveConfidenceMarket(address),
+    deadline.remainingMs(),
+    null,
+  );
+  if (!resolved) {
+    return fail(
+      "invalid-request",
+      "Token lookup ran out of time. Try again in a moment.",
+      "address",
+    );
+  }
   if (!resolved.ok) {
     if (resolved.error.code === "unknown-address") {
       return {
@@ -270,18 +302,55 @@ export async function loadWalletConfidence(
   }
 
   const market = resolved.value;
-  const creator = await cheapCreator(market.mint, market.liveMarket.creator);
+  const creator = await withDeadline(
+    cheapCreator(market.mint, market.liveMarket.creator),
+    Math.min(4_000, deadline.remainingMs()),
+    undefined,
+  );
   const holderMarket = {
     ...market.liveMarket,
     creator,
   };
-  const holders = await loadHolders(
+
+  // Bags for explicitly requested wallets do not depend on the holder
+  // snapshot. Read them in parallel so concentration is known even when the
+  // holder list runs out of time.
+  const directBags = new Map<string, Promise<LiveHolder | null>>();
+  for (const wallet of wallets.slice(0, 10)) {
+    directBags.set(
+      wallet,
+      withDeadline(
+        readBag(wallet, market.mint, market.decimals, market.supplyAtoms),
+        Math.min(6_000, deadline.remainingMs()),
+        null,
+      ).catch(() => null),
+    );
+  }
+
+  // Shared evidence in parallel, each bounded by the route deadline.
+  const holdersPromise = loadHolders(
     holderMarket,
     market.decimals,
     market.supplyAtoms,
   );
-  const holdersKnown = holders.freshness.status !== "unknown";
-  const sellableHolders = sellable(holders.holders);
+  const bundlesPromise = loadSuspectedBundles(
+    holderMarket,
+    [],
+    holderMarket.creator,
+    market.decimals,
+  );
+  const tapePromise = loadMarketTape(holderMarket);
+  const [holders, bundles, tape] = await Promise.all([
+    withDeadline(holdersPromise, deadline.remainingMs(), null),
+    withDeadline(bundlesPromise, deadline.remainingMs(), null),
+    withDeadline(tapePromise, deadline.remainingMs(), null),
+  ]);
+  if (!holders) partial = true;
+  if (!bundles) partial = true;
+  if (!tape) partial = true;
+
+  const holdersKnown = holders ? holders.freshness.status !== "unknown" : false;
+  const sellableHolders = holders ? sellable(holders.holders) : [];
 
   let selected = wallets;
   if (selected.length === 0) {
@@ -297,39 +366,43 @@ export async function loadWalletConfidence(
       .map((row) => row.owner);
   }
 
-  let bundlesKnown = false;
   const bundleMembers = new Set<string>();
-  try {
-    const bundles = await loadSuspectedBundles(
-      holderMarket,
-      [],
-      holderMarket.creator,
-      market.decimals,
-    );
-    bundlesKnown = true;
-    for (const bundle of bundles) {
-      if (!bundle.evidence.length) continue;
-      for (const row of bundle.wallets) {
-        bundleMembers.add(row.owner);
-      }
+  const bundlesKnown = Boolean(bundles);
+  for (const bundle of bundles ?? []) {
+    if (!bundle.evidence.length) continue;
+    for (const row of bundle.wallets) {
+      bundleMembers.add(row.owner);
     }
-  } catch {
-    bundlesKnown = false;
   }
-  const tape = await loadMarketTape(holderMarket);
-  const tapeKnown = tape.freshness.status !== "unknown";
+  const tapeKnown = tape ? tape.freshness.status !== "unknown" : false;
 
   const bags = new Map<string, LiveHolder | null>();
+  const missingBags: string[] = [];
   for (const wallet of selected) {
     const known = sellableHolders.find((row) => row.owner === wallet);
-    if (known) {
-      bags.set(wallet, known);
-      continue;
-    }
-    bags.set(
-      wallet,
-      await readBag(wallet, market.mint, market.decimals, market.supplyAtoms),
+    if (known) bags.set(wallet, known);
+    else missingBags.push(wallet);
+  }
+  if (missingBags.length > 0) {
+    const bagResults = await mapWithConcurrency(
+      missingBags.map((wallet) => () =>
+        withDeadline(
+          readBag(wallet, market.mint, market.decimals, market.supplyAtoms),
+          Math.min(4_000, deadline.remainingMs()),
+          null,
+        ),
+      ),
+      4,
+      deadline,
     );
+    missingBags.forEach((wallet, index) => {
+      bags.set(wallet, bagResults[index] ?? null);
+    });
+  }
+  for (const [wallet, pending] of directBags) {
+    if (bags.get(wallet)) continue;
+    const bag = await pending;
+    if (bag) bags.set(wallet, bag);
   }
 
   const snapshot: ConfidenceSnapshot = {
@@ -342,13 +415,13 @@ export async function loadWalletConfidence(
     quoteReserve: market.quoteReserve,
     holdersKnown,
     holders: sellableHolders,
-    inventoryOwners: new Set(holders.inventory.map((row) => row.owner)),
+    inventoryOwners: new Set((holders?.inventory ?? []).map((row) => row.owner)),
     creator: holderMarket.creator,
     bundlesKnown,
     bundleMembers,
     bundleLinks: new Map(),
     tapeKnown,
-    trades: tape.trades,
+    trades: tape?.trades ?? [],
     bags,
   };
 
@@ -356,19 +429,45 @@ export async function loadWalletConfidence(
     sellableHolders.slice(0, 10).map((row) => row.owner),
   );
   const mintBuyers = new Set(
-    tape.trades.filter((trade) => trade.side === "buy").map((trade) => trade.wallet),
+    (tape?.trades ?? [])
+      .filter((trade) => trade.side === "buy")
+      .map((trade) => trade.wallet),
   );
 
-  const fundingByWallet = new Map<string, string>();
+  // Per-wallet evidence in parallel (4 at a time), 4s per wallet, cached 5 min.
   const fundingInputs = new Map<string, WalletFactorInputs["fundingSource"]>();
-  for (const wallet of selected) {
-    const funding = await classifyFunding({
-      wallet,
-      creator: holderMarket.creator,
-      topHolders,
-      mintBuyers,
-    });
-    fundingInputs.set(wallet, funding);
+  const fundingByWallet = new Map<string, string>();
+  const uncachedFunding = selected.filter((wallet) => {
+    const hit = readWalletCache<WalletFactorInputs["fundingSource"]>(
+      `conf-funding:${market.mint}:${wallet}`,
+    );
+    if (!hit) return true;
+    fundingInputs.set(wallet, hit);
+    return false;
+  });
+  await mapWithConcurrency(
+    uncachedFunding.map((wallet) => async () => {
+      const funding = await withDeadline(
+        classifyFunding({
+          wallet,
+          creator: holderMarket.creator,
+          topHolders,
+          mintBuyers,
+        }),
+        Math.min(4_000, deadline.remainingMs()),
+        null,
+      );
+      if (funding) {
+        fundingInputs.set(wallet, funding);
+        if (funding.status !== "unknown") {
+          writeWalletCache(`conf-funding:${market.mint}:${wallet}`, funding);
+        }
+      }
+    }),
+    4,
+    deadline,
+  );
+  for (const [wallet, funding] of fundingInputs) {
     if (funding.source) fundingByWallet.set(wallet, funding.source);
   }
 
@@ -403,24 +502,50 @@ export async function loadWalletConfidence(
     linkedByWallet.set(wallet, linked);
   }
 
-  const walletsOut: ScoredWallet[] = [];
-  for (const wallet of selected) {
-    const funding = fundingInputs.get(wallet) ?? { status: "unknown" as const };
-    const recycling = await traceRecycling({
-      wallet,
-      mint: market.mint,
-      trades: tape.trades,
-      tapeKnown,
-      linkedWallets: linkedByWallet.get(wallet) ?? new Set(),
-    });
-    walletsOut.push(
-      scoreFromSnapshot(wallet, snapshot, {
-        funding,
-        recycling,
-      }),
+  const recyclingByWallet = new Map<string, WalletFactorInputs["recyclingProceeds"]>();
+  const uncachedRecycling = selected.filter((wallet) => {
+    const hit = readWalletCache<WalletFactorInputs["recyclingProceeds"]>(
+      `conf-recycle:${market.mint}:${wallet}`,
     );
-  }
+    if (!hit) return true;
+    recyclingByWallet.set(wallet, hit);
+    return false;
+  });
+  await mapWithConcurrency(
+    uncachedRecycling.map((wallet) => async () => {
+      const recycling = await withDeadline(
+        traceRecycling({
+          wallet,
+          mint: market.mint,
+          trades: tape?.trades ?? [],
+          tapeKnown,
+          linkedWallets: linkedByWallet.get(wallet) ?? new Set(),
+        }),
+        Math.min(4_000, deadline.remainingMs()),
+        null,
+      );
+      if (recycling) {
+        recyclingByWallet.set(wallet, recycling);
+        if (recycling.status !== "unknown") {
+          writeWalletCache(`conf-recycle:${market.mint}:${wallet}`, recycling);
+        }
+      }
+    }),
+    4,
+    deadline,
+  );
 
+  const walletsOut: ScoredWallet[] = selected.map((wallet) => {
+    const funding = fundingInputs.get(wallet) ?? { status: "unknown" as const };
+    const recycling = recyclingByWallet.get(wallet) ?? { status: "unknown" as const };
+    if (!fundingInputs.has(wallet) || !recyclingByWallet.has(wallet)) partial = true;
+    return scoreFromSnapshot(wallet, snapshot, { funding, recycling });
+  });
+  if (deadline.expired()) partial = true;
+
+  console.info(
+    `[timing] wallet-confidence ${address} ${Date.now() - deadline.startedAt}ms partial=${partial}`,
+  );
   return ok({
     engine: engineMeta(),
     mint: market.mint,
@@ -428,5 +553,6 @@ export async function loadWalletConfidence(
     poolAddress: market.poolAddress,
     weights: WALLET_CONFIDENCE_WEIGHTS,
     wallets: walletsOut,
+    partial,
   });
 }

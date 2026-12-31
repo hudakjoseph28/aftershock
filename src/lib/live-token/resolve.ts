@@ -343,6 +343,31 @@ async function resolveGeneric(params: {
   void pickQuoteMethod;
   void hasReserves;
 
+  // Bags and other DBC launchpads show up on Dexscreener as dex "bags", not
+  // "meteora", so the DBC scan was skipped and the curve was treated as a
+  // generic AMM with zero reserves. The pool account owner settles it with one
+  // getAccountInfo, without getProgramAccounts.
+  if (venue === "generic") {
+    try {
+      const owner = await accountOwner(primary.poolAddress);
+      if (owner?.owner === DBC_PROGRAM_ID) {
+        const dbc = await resolveDbcPool(
+          params.pastedAddress,
+          primary.poolAddress,
+          params.inputKind,
+        );
+        if (dbc?.ok) {
+          dbc.value.decimals = identity.decimals;
+          dbc.value.name = primary.baseName;
+          dbc.value.symbol = primary.baseSymbol;
+          return dbc;
+        }
+      }
+    } catch {
+      // Keep the generic classification when the pool owner cannot be read.
+    }
+  }
+
   return {
     ok: true,
     value: {
@@ -638,7 +663,7 @@ export async function resolveLiveAddress(
     return fail("invalid-request", "address is not a Solana account", "address");
   }
 
-  const cacheKey = `resolve:v6:${trimmed}`;
+  const cacheKey = `resolve:v6c:${trimmed}`;
   const cached = readFreshCache<ResolvedLiveMarket>(cacheKey, RESOLVE_CACHE_MS);
   if (cached) {
     return { ok: true, value: cached.value };

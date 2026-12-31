@@ -89,6 +89,7 @@ export interface WalletAnalyticsResponse {
   poolAddress: string;
   heliusUsed: boolean;
   wallets: WalletAnalyticsRow[];
+  partial?: boolean;
 }
 
 export interface SolTransfer {

@@ -9,7 +9,7 @@ import {
   orientedPool,
   type DiscoveredPool,
 } from "@/lib/live-token/discover";
-import { mintInfo } from "@/lib/live-token/pool";
+import { loadPoolState, mintInfo } from "@/lib/live-token/pool";
 import {
   pumpfunPriceSol,
   readPumpfunCurveForMint,
@@ -178,6 +178,19 @@ function mapResolveError(error: {
   );
 }
 
+function liveMarketForPool(
+  market: ResolvedLiveMarket,
+  primary: ResolvedPool,
+): ResolvedLiveMarket {
+  return {
+    ...market,
+    activePoolAddress: primary.poolAddress,
+    quoteMint: primary.quoteMint,
+    quoteSymbol: primary.quoteSymbol,
+    dex: primary.dex,
+  };
+}
+
 export async function resolveWhatIfAddress(
   rawAddress: string,
   pinnedPool?: string,
@@ -215,6 +228,39 @@ export async function resolveWhatIfAddress(
     primary = pinned;
   }
   primary = await fillPumpReserves(market.mint, primary, mintMeta.decimals);
+
+  // Curve pools (DBC / DAMM v2) often have no Dexscreener reserves or price.
+  // Fill them from the pool state so the local constant-product fallback has
+  // reserves and a spot price if the exact curve quote fails.
+  if (
+    (market.activeVenue === "dbc" || market.activeVenue === "damm-v2") &&
+    (!primary.baseReserveUi ||
+      !primary.quoteReserveUi ||
+      primary.baseReserveUi === "0" ||
+      primary.quoteReserveUi === "0" ||
+      !primary.priceNative)
+  ) {
+    try {
+      const state = await loadPoolState(liveMarketForPool(market, primary));
+      primary = {
+        ...primary,
+        priceNative:
+          primary.priceNative && Number(primary.priceNative) > 0
+            ? primary.priceNative
+            : state.pool.price,
+        baseReserveUi:
+          primary.baseReserveUi && primary.baseReserveUi !== "0"
+            ? primary.baseReserveUi
+            : state.pool.baseReserve,
+        quoteReserveUi:
+          primary.quoteReserveUi && primary.quoteReserveUi !== "0"
+            ? primary.quoteReserveUi
+            : state.pool.quoteReserve,
+      };
+    } catch {
+      // Keep whatever the resolver already had.
+    }
+  }
 
   const meteoraVenue =
     market.activeVenue === "dbc" || market.activeVenue === "damm-v2"

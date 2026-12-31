@@ -8,6 +8,7 @@ import {
 let cachedConnection: Connection | null = null;
 let cachedUrl: string | null = null;
 let genesisChecked = false;
+const verifiedMainnetUrls = new Set<string>();
 let preferredUrl: string | null = null;
 
 // Per-call RPC timeout. A slow or rate-limited endpoint must fail fast so the
@@ -109,7 +110,7 @@ export function getMainnetConnection(): Connection {
   if (!cachedConnection || cachedUrl !== url) {
     cachedConnection = makeConnection(url);
     cachedUrl = url;
-    genesisChecked = false;
+    genesisChecked = verifiedMainnetUrls.has(url);
   }
   return cachedConnection;
 }
@@ -118,7 +119,7 @@ function switchRpc(url: string): Connection {
   preferredUrl = url;
   cachedConnection = makeConnection(url);
   cachedUrl = url;
-  genesisChecked = false;
+  genesisChecked = verifiedMainnetUrls.has(url);
   return cachedConnection;
 }
 
@@ -148,6 +149,7 @@ export async function ensureMainnet(): Promise<Connection> {
           : switchRpc(url);
       if (!genesisChecked) {
         await assertMainnet(connection);
+        if (cachedUrl) verifiedMainnetUrls.add(cachedUrl);
       }
       preferredUrl = url;
       return connection;
@@ -208,6 +210,7 @@ export function resetMainnetClient(): void {
   cachedConnection = null;
   cachedUrl = null;
   genesisChecked = false;
+  verifiedMainnetUrls.clear();
   preferredUrl = null;
 }
 

@@ -1,11 +1,51 @@
 import type { EngineMeta } from "@/lib/live-token/contract";
 import { loadMarketTape } from "@/lib/market-tape/fetch";
-import type { TapeTrade } from "@/lib/market-tape/types";
+import { readFreshCache, writeCache } from "@/lib/live-token/cache";
+import {
+  ROUTE_BUDGET_MS,
+  mapWithConcurrency,
+  startDeadline,
+  withDeadline,
+} from "@/lib/engine/deadline";
+
+const WALLET_CACHE_MS = 5 * 60_000;
+import type { TapeLoad, TapeTrade } from "@/lib/market-tape/types";
 import { explainAnalyticsTrade } from "./explain";
 import { largeSells, traceSellFlow } from "./flow";
 import { createHistoryClient } from "./history";
 import { suspectedLinksForWallet } from "./links";
 import { loadAnalyticsMarket } from "./market";
+import { resolveLiveAddress } from "@/lib/live-token/resolve";
+import type { AnalyticsMarket, WalletAnalyticsResult as AnalyticsResult } from "./types";
+
+async function loadAnalyticsMarketLight(
+  address: string,
+): Promise<AnalyticsResult<AnalyticsMarket>> {
+  const trimmed = address.trim();
+  if (!trimmed) return loadAnalyticsMarket(address);
+  const resolved = await resolveLiveAddress(trimmed);
+  if (!resolved.ok) return loadAnalyticsMarket(address);
+  const market = resolved.value;
+  const inputKind =
+    market.inputKind === "pair" || market.inputKind === "dbc-pool"
+      ? market.inputKind
+      : "mint";
+  return {
+    ok: true,
+    value: {
+      inputAddress: trimmed,
+      inputKind,
+      mint: market.mint,
+      poolAddress: market.activePoolAddress,
+      symbol: market.symbol?.trim() || "tokens",
+      decimals: market.decimals ?? 0,
+      supplyAtoms: BigInt(0),
+      holders: [],
+      holdersFreshness: { status: "unknown", fetchedAtUnix: null },
+      tapeMarket: market,
+    },
+  };
+}
 import {
   DEFAULT_TOP_HOLDERS,
   normalizeWalletAnalyticsRequest,
@@ -78,8 +118,27 @@ export async function loadWalletAnalytics(
     return normalized;
   }
 
-  const loadMarket = deps.loadMarket ?? loadAnalyticsMarket;
-  const market = await loadMarket(normalized.value.address);
+  const deadline = startDeadline(ROUTE_BUDGET_MS);
+  const requestedWallets = normalized.value.wallets;
+  // When the caller names the wallets, analytics does not need the holder
+  // snapshot, so skip the slow launch/holder reads in the market context.
+  const loadMarket =
+    deps.loadMarket ??
+    (requestedWallets && requestedWallets.length > 0
+      ? loadAnalyticsMarketLight
+      : loadAnalyticsMarket);
+  const market = await withDeadline(
+    loadMarket(normalized.value.address),
+    deadline.remainingMs(),
+    null,
+  );
+  if (!market) {
+    return fail(
+      "holders-unavailable",
+      "Market lookup ran out of time. Try again in a moment.",
+      "address",
+    );
+  }
   if (!market.ok) {
     return market;
   }
@@ -104,51 +163,140 @@ export async function loadWalletAnalytics(
       );
     }
   }
+  const walletList = wallets;
 
-  const tapeLoad = await (deps.loadTape ?? loadMarketTape)(market.value.tapeMarket);
+  const tapeResult = await withDeadline(
+    (deps.loadTape ?? loadMarketTape)(market.value.tapeMarket),
+    Math.min(6_000, deadline.remainingMs()),
+    null,
+  );
+  let partial = !tapeResult;
+  const tapeLoad: TapeLoad =
+    tapeResult ??
+    ({
+      trades: [],
+      poolAddresses: [],
+      freshness: { status: "unknown" },
+    } as unknown as TapeLoad);
   const history = deps.history ?? createHistoryClient();
   const funding = new Map<string, FundingFact>();
+  const callMs = () => Math.min(4_000, deadline.remainingMs());
 
-  const rows = [];
-  for (const wallet of wallets) {
+  type Flow = Awaited<ReturnType<typeof traceSellFlow>>;
+  const unknownFlow = (sell: TapeTrade): Flow =>
+    ({
+      fromSellTx: sell.txHash,
+      hops: [],
+      traceStatus: "unknown",
+      recipientBoughtBack: null,
+      linkedWalletBoughtBack: null,
+      buybackEvidence: [],
+    }) as Flow;
+  const unknownFunding = (wallet: string): FundingFact => ({
+    wallet,
+    funder: null,
+    txHash: null,
+    solAmount: null,
+    status: "unknown",
+  });
+
+  // Per-wallet evidence in parallel, bounded by the route deadline.
+  const perWallet = await mapWithConcurrency(
+    walletList.map((wallet) => async () => {
+      const sells = largeSells(
+        tapeLoad.trades.filter((trade) => trade.wallet === wallet),
+        normalized.value.largeSellSol,
+      );
+      const linked = new Set(walletList.filter((peer) => peer !== wallet));
+      const flows = await Promise.all(
+        sells.map(async (sell) => {
+          const cached = readFreshCache<Flow>(
+            `analytics-flow:${wallet}:${sell.txHash}`,
+            WALLET_CACHE_MS,
+          );
+          if (cached) return cached.value;
+          const flow = await withDeadline(
+            traceSellFlow({
+              seller: wallet,
+              sell,
+              hopLimit: normalized.value.hopLimit,
+              history,
+              tape: tapeLoad.trades,
+              linkedWallets: linked,
+            }),
+            callMs(),
+            null,
+          );
+          if (flow && flow.traceStatus !== "unknown") {
+            writeCache(`analytics-flow:${wallet}:${sell.txHash}`, flow, "wallet-analytics");
+          }
+          return flow ?? unknownFlow(sell);
+        }),
+      );
+      return { wallet, sells, flows };
+    }),
+    4,
+    deadline,
+  );
+
+  const fundTargets = new Set<string>(walletList);
+  for (const entry of perWallet) {
+    if (!entry) continue;
+    for (const flow of entry.flows) {
+      for (const hop of flow.hops) {
+        if (hop.hop === 1) fundTargets.add(hop.to);
+      }
+    }
+  }
+  await mapWithConcurrency(
+    [...fundTargets].map((target) => async () => {
+      const cached = readFreshCache<FundingFact>(
+        `analytics-funding:${target}`,
+        WALLET_CACHE_MS,
+      );
+      if (cached) {
+        funding.set(target, cached.value);
+        return;
+      }
+      const fact = await withDeadline(
+        history.firstFunding(target),
+        callMs(),
+        null,
+      );
+      if (fact && fact.status === "known") {
+        writeCache(`analytics-funding:${target}`, fact, "wallet-analytics");
+      }
+      if (!fact || fact.status !== "known") partial = true;
+      funding.set(target, fact ?? unknownFunding(target));
+    }),
+    4,
+    deadline,
+  );
+  for (const target of fundTargets) {
+    if (!funding.has(target)) {
+      funding.set(target, unknownFunding(target));
+      partial = true;
+    }
+  }
+
+  const rows = walletList.map((wallet, index) => {
+    const entry = perWallet[index];
+    if (!entry) partial = true;
+    const solFlows = entry?.flows ?? [];
+    if (solFlows.some((flow) => flow.traceStatus === "unknown")) partial = true;
     const trades = recentTrades(
       tapeLoad.trades,
       wallet,
       normalized.value.tradeLimit,
       market.value.symbol,
     );
-    const sells = largeSells(
-      tapeLoad.trades.filter((trade) => trade.wallet === wallet),
-      normalized.value.largeSellSol,
-    );
-    const linked = new Set(wallets.filter((peer) => peer !== wallet));
-    const solFlows = [];
-    for (const sell of sells) {
-      solFlows.push(
-        await traceSellFlow({
-          seller: wallet,
-          sell,
-          hopLimit: normalized.value.hopLimit,
-          history,
-          tape: tapeLoad.trades,
-          linkedWallets: linked,
-        }),
-      );
-    }
-
-    const fundTargets = new Set<string>([wallet, ...wallets]);
+    const targets = new Set<string>([wallet, ...walletList]);
     for (const flow of solFlows) {
       for (const hop of flow.hops) {
-        if (hop.hop === 1) fundTargets.add(hop.to);
+        if (hop.hop === 1) targets.add(hop.to);
       }
     }
-    for (const target of fundTargets) {
-      if (!funding.has(target)) {
-        funding.set(target, await history.firstFunding(target));
-      }
-    }
-
-    rows.push({
+    return {
       wallet,
       trades,
       solFlows,
@@ -158,11 +306,14 @@ export async function loadWalletAnalytics(
         flows: solFlows,
         tape: tapeLoad.trades,
         funding,
-        peerWallets: [...fundTargets],
+        peerWallets: [...targets],
       }),
-    });
-  }
+    };
+  });
 
+  console.info(
+    `[timing] wallet-analytics ${normalized.value.address} ${Date.now() - deadline.startedAt}ms partial=${partial}`,
+  );
   return {
     ok: true,
     value: {
@@ -172,6 +323,7 @@ export async function loadWalletAnalytics(
       poolAddress: market.value.poolAddress,
       heliusUsed: history.heliusUsed,
       wallets: rows,
+      partial,
     },
   };
 }

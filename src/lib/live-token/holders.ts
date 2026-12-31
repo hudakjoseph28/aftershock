@@ -469,7 +469,8 @@ export async function loadHolders(
   if (fresh) {
     const holders = fresh.value.holders.map((row) => ({ ...row }));
     const inventory = fresh.value.inventory.map((row) => ({ ...row }));
-    await excludeNonSellableHolders(holders, inventory);
+    // Cached rows were already filtered when first stored. Re-running the
+    // owner lookup on every hit cost a failing getMultipleAccounts (~4s).
     await attachCreatorHolding(holders, market, decimals, supplyAtoms);
     return {
       holders,

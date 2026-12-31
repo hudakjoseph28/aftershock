@@ -1,7 +1,9 @@
 import { formatUiAmount } from "@/lib/drydock/amounts";
 import { loadLiveSession } from "@/lib/drydock/live";
 import { cloneSession, currentPrice, executeTrade } from "@/lib/drydock/session";
-import { atomsToUi } from "@/lib/live-token/amounts";
+import { atomsToUi, uiNumberToDecimal } from "@/lib/live-token/amounts";
+import { loadSolUsd } from "@/lib/live-token/usd";
+import { withDeadline } from "@/lib/engine/deadline";
 import {
   USDC_MINT,
   WRAPPED_SOL_MINT,
@@ -102,7 +104,7 @@ async function quoteAggregatorSell(
     `&amount=${amountInAtoms.toString()}` +
     `&slippageBps=50`;
   try {
-    const response = await fetchJson(url, { timeoutMs: 8_000 });
+    const response = await fetchJson(url, { timeoutMs: 4_000 });
     if (response.status !== 200 || !response.body || typeof response.body !== "object") {
       return null;
     }
@@ -218,6 +220,99 @@ async function quoteConstantProductSell(
   };
 }
 
+function spotPriceOf(market: ResolvedWhatIfMarket): number {
+  const price = Number(market.primaryPool.priceNative);
+  if (Number.isFinite(price) && price > 0) return price;
+  const poolPrice = Number(market.liveMarket?.discoveredPrimary?.priceNative);
+  return Number.isFinite(poolPrice) && poolPrice > 0 ? poolPrice : 0;
+}
+
+/**
+ * Last-resort local estimate when neither the aggregator nor pool reserves can
+ * price the sell. Uses the constant-product curve implied by the deepest
+ * pool's USD liquidity and the spot price:
+ *   quote reserve ~= liquidityUsd / 2 / quoteUsd, base reserve = quote / price.
+ * Without liquidity, the sell is priced at spot with no impact. Always labeled
+ * constant-product so the caller knows it is an estimate.
+ */
+async function quoteEstimatedSell(
+  market: ResolvedWhatIfMarket,
+  amountInAtoms: bigint,
+): Promise<SellQuote | null> {
+  const spot = spotPriceOf(market);
+  if (spot <= 0) {
+    // No price anywhere: still answer (zero proceeds, no move) instead of 502.
+    const quoteMint = market.primaryPool.quoteMint || WRAPPED_SOL_MINT;
+    return {
+      quoteMethod: "constant-product",
+      quoteMint,
+      quoteAsset: quoteAssetOf(quoteMint, market.primaryPool.quoteSymbol),
+      quoteDecimals: quoteMint === USDC_MINT ? 6 : 9,
+      amountInAtoms,
+      amountOutAtoms: BigInt(0),
+      priceBefore: "0",
+      priceAfter: "0",
+    };
+  }
+  const quoteMint = market.primaryPool.quoteMint || WRAPPED_SOL_MINT;
+  const quoteDecimals = quoteMint === USDC_MINT ? 6 : 9;
+  const liquidityUsd = Number(market.primaryPool.liquidityUsd) || 0;
+  let quoteUsd = quoteMint === USDC_MINT ? 1 : 0;
+  if (quoteUsd === 0) {
+    try {
+      quoteUsd = Number(await loadSolUsd()) || 0;
+    } catch {
+      quoteUsd = 0;
+    }
+  }
+  const spotText = uiNumberToDecimal(spot);
+  if (liquidityUsd > 0 && quoteUsd > 0) {
+    const quoteReserveUi = liquidityUsd / 2 / quoteUsd;
+    const baseReserveUi = quoteReserveUi / spot;
+    const base = parseUiToAtoms(baseReserveUi.toFixed(Math.min(market.decimals, 9)), market.decimals);
+    const quote = parseUiToAtoms(quoteReserveUi.toFixed(Math.min(quoteDecimals, 9)), quoteDecimals);
+    const sold = constantProductSell({
+      baseReserveAtoms: base,
+      quoteReserveAtoms: quote,
+      amountInAtoms,
+      feeBps: feeBpsForDex(market.primaryPool.dex),
+    });
+    if (sold) {
+      return {
+        quoteMethod: "constant-product",
+        quoteMint,
+        quoteAsset: quoteAssetOf(quoteMint, market.primaryPool.quoteSymbol),
+        quoteDecimals,
+        amountInAtoms,
+        amountOutAtoms: sold.amountOutAtoms,
+        priceBefore: spotText,
+        priceAfter: priceFromReserves(
+          sold.quoteAfter,
+          sold.baseAfter,
+          quoteDecimals,
+          market.decimals,
+        ),
+      };
+    }
+  }
+  const soldUi = Number(atomsToUi(amountInAtoms, market.decimals));
+  const outUi = soldUi * spot;
+  const outAtoms = parseUiToAtoms(
+    outUi.toFixed(Math.min(quoteDecimals, 9)),
+    quoteDecimals,
+  );
+  return {
+    quoteMethod: "constant-product",
+    quoteMint,
+    quoteAsset: quoteAssetOf(quoteMint, market.primaryPool.quoteSymbol),
+    quoteDecimals,
+    amountInAtoms,
+    amountOutAtoms: outAtoms,
+    priceBefore: spotText,
+    priceAfter: spotText,
+  };
+}
+
 export async function quoteWhatIfSell(
   market: ResolvedWhatIfMarket,
   amountInAtoms: bigint,
@@ -226,21 +321,34 @@ export async function quoteWhatIfSell(
     return null;
   }
   const dex = market.primaryPool.dex.toLowerCase();
-  const meteoraPool =
-    dex === "dbc" ||
-    dex === "damm-v2" ||
-    dex.includes("meteora") ||
-    dex.includes("bags") ||
-    market.inputKind === "dbc-pool" ||
-    market.inputKind === "dbc-config" ||
-    market.inputKind === "damm-v2-pool";
+  const curveVenue =
+    market.meteoraVenue === "dbc" ||
+    dex.includes("pumpfun") ||
+    dex.includes("pump.fun");
 
-  if (market.meteoraVenue && meteoraPool) {
-    const exact = await quoteMeteoraSell(market, amountInAtoms);
-    if (exact) return exact;
+  // DBC / DAMM v2: exact local curve math first.
+  if (market.meteoraVenue) {
+    const exact = await withDeadline(
+      quoteMeteoraSell(market, amountInAtoms),
+      6_000,
+      null,
+    );
+    if (exact && exact.amountOutAtoms > BigInt(0)) return exact;
   }
 
-  const aggregator = await quoteAggregatorSell(market, amountInAtoms);
-  if (aggregator) return aggregator;
-  return quoteConstantProductSell(market, amountInAtoms);
+  // Pump.fun curve: constant-product on virtual reserves, no aggregator.
+  if (dex.includes("pumpfun") || dex.includes("pump.fun")) {
+    const local = await quoteConstantProductSell(market, amountInAtoms);
+    if (local) return local;
+  }
+
+  if (!curveVenue || !market.meteoraVenue) {
+    const aggregator = await quoteAggregatorSell(market, amountInAtoms);
+    if (aggregator) return aggregator;
+  }
+
+  const local = await quoteConstantProductSell(market, amountInAtoms);
+  if (local) return local;
+
+  return quoteEstimatedSell(market, amountInAtoms);
 }

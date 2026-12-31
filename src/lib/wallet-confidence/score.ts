@@ -295,8 +295,15 @@ export function scoreWallet(inputs: WalletFactorInputs): ScoredWallet {
   const ordered = WALLET_CONFIDENCE_FACTOR_IDS.map(
     (id) => byId.get(id)!,
   );
+  // Optional evidence (cost basis, funding source, SOL-flow trace) is often
+  // unavailable without deeper tracing. Missing optional evidence used to null
+  // the score for ordinary top holders. Only return null when the wallet's
+  // position in this token itself is unknown; otherwise score the known factors.
+  const concentrationUnknown =
+    byId.get("concentration")?.points === null ||
+    byId.get("concentration")?.points === undefined;
   const unknownCount = ordered.filter((factor) => factor.points === null).length;
-  if (unknownCount >= 3) {
+  if (concentrationUnknown && unknownCount >= 3) {
     return {
       wallet: inputs.wallet,
       score: null,
