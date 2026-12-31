@@ -295,7 +295,7 @@ export async function loadLiveSession(
     const timed = await withDeadline(buildSession(loaded.value.snapshot), 1_500, null);
     if (!timed) throw new Error("Session rebuild timed out");
     built = timed;
-  } catch (error) {
+  } catch {
     // The load response only needs the snapshot. If rebuilding the simulator
     // session fails (RPC timeout), keep the snapshot and reuse the last
     // session for this address when there is one.

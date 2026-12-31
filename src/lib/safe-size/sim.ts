@@ -470,7 +470,7 @@ export async function loadPoolSimulator(params: {
   let quoteMint = params.quoteMint || market.quoteMint || WRAPPED_SOL_MINT;
   let quoteDecimals = quoteMint === USDC_MINT ? 6 : 9;
   let decimals = params.decimals;
-  let venue = market.activeVenue;
+  const venue = market.activeVenue;
 
   if (
     !baseReserveUi ||

@@ -123,7 +123,6 @@ export async function loadWalletAnalytics(
   }
 
   const deadline = startDeadline(ROUTE_BUDGET_MS);
-  const requestedWallets = normalized.value.wallets;
   // When the caller names the wallets, analytics does not need the holder
   // snapshot, so skip the slow launch/holder reads in the market context.
   // Resolve-only market lookup: the full context also loads launch evidence
