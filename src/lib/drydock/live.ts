@@ -52,13 +52,18 @@ function remember(entry: LiveCacheEntry): void {
 async function buildSession(
   snapshot: LiveTokenSnapshot,
 ): Promise<{ session: SimSession; slot: number }> {
-  const resolved = await resolveLiveAddress(snapshot.mint);
+  const resolved = await resolveLiveAddress(
+    snapshot.inputAddress ?? snapshot.address ?? snapshot.mint,
+  );
   if (!resolved.ok) {
     throw Object.assign(new Error(resolved.error.message), {
       code: resolved.error.code,
     });
   }
   const market = resolved.value;
+  if (market.activeVenue !== "dbc" && market.activeVenue !== "damm-v2") {
+    return buildGenericSession(snapshot);
+  }
   const dbc = await getDbcClient();
   const connection = await ensureMainnet();
   const slot = await connection.getSlot();
@@ -138,14 +143,16 @@ async function buildSession(
     dbcConfig,
     dbcPool,
     dammPool,
-    migrated: snapshot.pool.migrated,
-    curveComplete: snapshot.pool.migrated,
+    migrated: snapshot.pool.migrated === true,
+    curveComplete: snapshot.pool.migrated === true,
     baseDecimals: snapshot.decimals,
     quoteDecimals: snapshot.pool.quoteMint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ? 6 : 9,
     totalSupplyAtoms: uiToAtoms(snapshot.supply, snapshot.decimals),
     baseSoldAtoms: BigInt(0),
     poolAddress: snapshot.pool.poolAddress,
-    configAddress: snapshot.pool.configAddress,
+    configAddress: snapshot.pool.configAddress ?? snapshot.pool.poolAddress,
+    venue: snapshot.pool.migrated ? "damm-v2" : "dbc",
+    quoteMethod: snapshot.pool.migrated ? "damm-v2" : "dbc",
     baseMint: snapshot.mint,
     quoteMint: snapshot.pool.quoteMint,
     dammV2PoolAddress: snapshot.pool.dammV2PoolAddress,
@@ -163,7 +170,90 @@ async function buildSession(
 }
 
 function dbcPoolSqrt(snapshot: LiveTokenSnapshot) {
-  return new BN(snapshot.pool.sqrtPrice, 10);
+  return new BN(snapshot.pool.sqrtPrice || "0", 10);
+}
+
+function uiAmountToAtoms(amount: string, decimals: number): bigint {
+  const [whole, frac = ""] = amount.split(".");
+  return (
+    BigInt(whole || "0") * BigInt(10) ** BigInt(decimals) +
+    BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0")
+  );
+}
+
+async function buildGenericSession(
+  snapshot: LiveTokenSnapshot,
+): Promise<{ session: SimSession; slot: number }> {
+  const connection = await ensureMainnet();
+  const slot = await connection.getSlot();
+  const quoteDecimals =
+    snapshot.pool.quoteMint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+      ? 6
+      : 9;
+  const dummy = new BN(0);
+  const session: SimSession = {
+    mode: "live",
+    dbcConfig: {
+      poolFees: {
+        baseFee: {
+          cliffFeeNumerator: dummy,
+          firstFactor: 0,
+          secondFactor: dummy,
+          thirdFactor: dummy,
+          baseFeeMode: 0,
+        },
+        dynamicFee: { initialized: 0, binStep: 0, variableFeeControl: 0 },
+      },
+      collectFeeMode: 0,
+      sqrtStartPrice: dummy,
+      migrationQuoteThreshold: dummy,
+      migrationSqrtPrice: dummy,
+      curve: [],
+      enableFirstSwapWithMinFee: 0,
+      quoteTokenFlag: 0,
+      transferFeeFlag: 0,
+      transferFeeBasisPoints: 0,
+    },
+    dbcPool: {
+      poolState: {
+        sqrtPrice: dummy,
+        quoteReserve: dummy,
+        activationPoint: dummy,
+        hasSwap: 1,
+        volatilityTracker: {
+          volatilityAccumulator: dummy,
+          volatilityReference: dummy,
+          sqrtPriceReference: dummy,
+          lastUpdateTimestamp: dummy,
+        },
+      },
+    },
+    migrated: false,
+    curveComplete: false,
+    baseDecimals: snapshot.decimals,
+    quoteDecimals,
+    totalSupplyAtoms: uiToAtoms(snapshot.supply, snapshot.decimals),
+    baseSoldAtoms: BigInt(0),
+    poolAddress: snapshot.pool.poolAddress,
+    configAddress: snapshot.pool.poolAddress,
+    baseMint: snapshot.mint,
+    quoteMint: snapshot.pool.quoteMint,
+    holders: snapshot.holderGroups,
+    soldByGroup: {},
+    clockUnix: snapshot.fetchedAtUnix,
+    elapsedSeconds: 0,
+    currentSlot: slot,
+    activation: "timestamp",
+    dammFeeBps: 25,
+    approximateDynamicFee: false,
+    compounding: false,
+    venue: "constant-product",
+    quoteMethod: snapshot.quoteMethod ?? "constant-product",
+    cpBaseReserveAtoms: uiAmountToAtoms(snapshot.pool.baseReserve, snapshot.decimals),
+    cpQuoteReserveAtoms: uiAmountToAtoms(snapshot.pool.quoteReserve, quoteDecimals),
+    cpFeeBps: snapshot.primaryPool?.dex === "pumpfun-curve" ? 100 : 25,
+  };
+  return { session, slot };
 }
 
 function uiToAtoms(amount: string, decimals: number): bigint {

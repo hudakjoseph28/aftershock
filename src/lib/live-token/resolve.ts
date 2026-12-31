@@ -8,22 +8,47 @@ import {
   DAMM_V1_PROGRAM_ID,
   DAMM_V2_PROGRAM_ID,
   DBC_PROGRAM_ID,
+  PUMPFUN_PROGRAM_ID,
+  RESOLVE_CACHE_MS,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
+  USDC_MINT,
+  WRAPPED_SOL_MINT,
 } from "./constants";
 import { fail } from "./errors";
 import { getDammClient, getDbcClient } from "./clients";
 import { ensureMainnet, withRpcRetry } from "./rpc";
-import type { DrydockResult } from "./contract";
+import type { DrydockResult, InputKind, QuoteMethod } from "./contract";
 import type { ResolvedLiveMarket } from "./types";
 import { isContractAddress, normalizeAddress } from "./address";
+import { readFreshCache, writeCache } from "./cache";
+import {
+  discoverPools,
+  lookupPair,
+  mintFromPool,
+  orientedPool,
+  pickPrimaryPool,
+  recoverCanonicalAddress,
+  type DiscoveredPool,
+} from "./discover";
+import {
+  readPumpfunCurveAccount,
+  readPumpfunCurveForMint,
+} from "./pumpfun";
+import { pickQuoteMethod } from "./amm-quote";
 
-function unsupported(message: string): DrydockResult<ResolvedLiveMarket> {
-  return fail("not-dbc", message, "address");
-}
+const pendingResolve = new Map<string, Promise<DrydockResult<ResolvedLiveMarket>>>();
 
 function unknown(message: string): DrydockResult<ResolvedLiveMarket> {
-  return fail("unknown-mint", message, "address");
+  return fail("unknown-address", message, "address");
+}
+
+function noPool(): DrydockResult<ResolvedLiveMarket> {
+  return fail(
+    "no-pool",
+    "No pool or bonding curve found for this mint.",
+    "address",
+  );
 }
 
 async function accountOwner(address: string): Promise<{
@@ -73,14 +98,24 @@ async function successorDammV2Pool(
   return undefined;
 }
 
+function poolRows(pools: DiscoveredPool[]) {
+  return pools.map((pool) => ({
+    poolAddress: pool.poolAddress,
+    dex: pool.dex,
+    quoteMint: pool.quoteMint,
+    liquidityUsd: String(pool.liquidityUsd || 0),
+  }));
+}
+
 async function resolveDbcPool(
   pastedAddress: string,
   poolAddress: string,
-): Promise<DrydockResult<ResolvedLiveMarket>> {
+  inputKind: InputKind,
+): Promise<DrydockResult<ResolvedLiveMarket> | null> {
   const client = await getDbcClient();
   const pool = await withRpcRetry(() => client.state.getPool(poolAddress));
   if (!pool) {
-    return unknown(`No DBC pool at ${poolAddress}.`);
+    return null;
   }
   const state = pool.poolState;
   const config = await withRpcRetry(() =>
@@ -92,9 +127,7 @@ async function resolveDbcPool(
 
   const migrated = state.isMigrated === 1;
   if (migrated && config.migrationOption === 0) {
-    return unsupported(
-      "This token graduated to DAMM v1, which Drydock does not support.",
-    );
+    return null;
   }
 
   let dammV2PoolAddress: string | undefined;
@@ -108,14 +141,14 @@ async function resolveDbcPool(
 
   if (migrated) {
     if (!dammV2PoolAddress) {
-      return unsupported(
-        "This DBC pool is marked migrated, but no DAMM v2 successor pool was found on chain.",
-      );
+      return null;
     }
     return {
       ok: true,
       value: {
         pastedAddress,
+        inputAddress: pastedAddress,
+        inputKind,
         mint: state.baseMint.toBase58(),
         dbcPoolAddress: poolAddress,
         dbcConfigAddress: state.config.toBase58(),
@@ -126,6 +159,13 @@ async function resolveDbcPool(
         creator: state.creator.toBase58(),
         baseVault: state.baseVault.toBase58(),
         quoteVault: state.quoteVault.toBase58(),
+        quoteMint: config.quoteMint.toBase58(),
+        quoteSymbol:
+          config.quoteMint.toBase58() === USDC_MINT ? "USDC" : "SOL",
+        dex: "meteora-damm-v2",
+        quoteMethod: "damm-v2",
+        sources: ["rpc"],
+        pools: [],
       },
     };
   }
@@ -134,6 +174,8 @@ async function resolveDbcPool(
     ok: true,
     value: {
       pastedAddress,
+      inputAddress: pastedAddress,
+      inputKind,
       mint: state.baseMint.toBase58(),
       dbcPoolAddress: poolAddress,
       dbcConfigAddress: state.config.toBase58(),
@@ -144,111 +186,211 @@ async function resolveDbcPool(
       creator: state.creator.toBase58(),
       baseVault: state.baseVault.toBase58(),
       quoteVault: state.quoteVault.toBase58(),
+      quoteMint: config.quoteMint.toBase58(),
+      quoteSymbol: config.quoteMint.toBase58() === USDC_MINT ? "USDC" : "SOL",
+      dex: "meteora-dbc",
+      quoteMethod: "dbc",
+      sources: ["rpc"],
+      pools: [],
     },
   };
 }
 
-async function resolveMint(
+async function tryDbcMint(
   pastedAddress: string,
   mint: string,
-): Promise<DrydockResult<ResolvedLiveMarket>> {
-  const client = await getDbcClient();
+  inputKind: InputKind,
+): Promise<DrydockResult<ResolvedLiveMarket> | null> {
   try {
+    const client = await getDbcClient();
     const found = await withRpcRetry(() => client.state.getPoolByBaseMint(mint));
-    if (found) {
-      return resolveDbcPool(pastedAddress, found.publicKey.toBase58());
+    if (!found) {
+      return null;
     }
-  } catch (error) {
-    return unknown(
-      error instanceof Error
-        ? `Pool lookup is unavailable: ${error.message}`
-        : "Pool lookup is unavailable.",
-    );
-  }
-
-  try {
-    const damm = await getDammClient();
-    const pools = await damm.fetchPoolStatesByTokenMint(new PublicKey(mint));
-    if (pools.length > 0) {
-      return unsupported(
-        "This mint has a DAMM v2 pool, but no Meteora DBC pool. Drydock loads a DBC pool or a DAMM v2 pool that a DBC launch migrated into.",
-      );
-    }
+    return resolveDbcPool(pastedAddress, found.publicKey.toBase58(), inputKind);
   } catch {
-    // Public RPC often cannot scan DAMM pools. Fall through to the mint-only rejection.
+    return null;
   }
-
-  return unsupported(
-    "This mint is not a Meteora DBC base mint or a migrated DAMM v2 pool.",
-  );
 }
 
-async function resolveDammV2(
+async function tryDammV2Successor(
   pastedAddress: string,
   poolAddress: string,
-): Promise<DrydockResult<ResolvedLiveMarket>> {
-  const damm = await getDammClient();
-  const pool = await damm.fetchPoolState(new PublicKey(poolAddress));
-  const mintA = pool.tokenAMint.toBase58();
-  const mintB = pool.tokenBMint.toBase58();
-  const baseMint =
-    mintB === "So11111111111111111111111111111111111111112" ||
-    mintB === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-      ? mintA
-      : mintA === "So11111111111111111111111111111111111111112" ||
-          mintA === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-        ? mintB
-        : mintA;
-
-  const client = await getDbcClient();
-  let dbc;
+): Promise<DrydockResult<ResolvedLiveMarket> | null> {
   try {
-    dbc = await withRpcRetry(() => client.state.getPoolByBaseMint(baseMint));
-  } catch (error) {
-    return unknown(
-      error instanceof Error
-        ? `Pool lookup is unavailable: ${error.message}`
-        : "Pool lookup is unavailable.",
-    );
+    const damm = await getDammClient();
+    const pool = await damm.fetchPoolState(new PublicKey(poolAddress));
+    const mintA = pool.tokenAMint.toBase58();
+    const mintB = pool.tokenBMint.toBase58();
+    const baseMint =
+      mintB === WRAPPED_SOL_MINT || mintB === USDC_MINT
+        ? mintA
+        : mintA === WRAPPED_SOL_MINT || mintA === USDC_MINT
+          ? mintB
+          : mintA;
+    const dbc = await tryDbcMint(pastedAddress, baseMint, "damm-v2-pool");
+    if (!dbc || !dbc.ok) {
+      return null;
+    }
+    if (dbc.value.migrated && dbc.value.dammV2PoolAddress === poolAddress) {
+      return dbc;
+    }
+    if (!dbc.value.migrated) {
+      return dbc;
+    }
+    return null;
+  } catch {
+    return null;
   }
-  if (!dbc) {
-    return unsupported(
-      "This DAMM v2 pool is not the migration successor of a Meteora DBC launch.",
-    );
-  }
-  const resolved = await resolveDbcPool(pastedAddress, dbc.publicKey.toBase58());
-  if (!resolved.ok) {
-    return resolved;
-  }
-  if (
-    resolved.value.migrated &&
-    resolved.value.dammV2PoolAddress === poolAddress
-  ) {
-    return resolved;
-  }
-  if (!resolved.value.migrated) {
-    return resolved;
-  }
-  return unsupported(
-    "This DAMM v2 pool is not the DAMM v2 pool created by the DBC migration.",
-  );
 }
 
-export async function resolveLiveAddress(
-  rawAddress: string,
-): Promise<DrydockResult<ResolvedLiveMarket>> {
-  const address = normalizeAddress(rawAddress);
-  if (!address) {
-    return fail("invalid-request", "address is required", "address");
+async function mintIdentity(mint: string): Promise<{
+  decimals: number;
+  name?: string;
+  symbol?: string;
+} | null> {
+  const connection = await ensureMainnet();
+  const parsed = await withRpcRetry(() =>
+    connection.getParsedAccountInfo(new PublicKey(mint)),
+  );
+  const data = parsed.value?.data;
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("parsed" in data) ||
+    (data as { parsed?: { type?: string; info?: { decimals?: number } } }).parsed
+      ?.type !== "mint"
+  ) {
+    return null;
   }
-  if (!isContractAddress(address)) {
-    return fail("invalid-request", "address is not a Solana account", "address");
+  const decimals =
+    (data as { parsed?: { info?: { decimals?: number } } }).parsed?.info
+      ?.decimals ?? 0;
+  return { decimals };
+}
+
+async function resolveGeneric(params: {
+  pastedAddress: string;
+  inputKind: InputKind;
+  mint: string;
+  pinnedPool?: string;
+}): Promise<DrydockResult<ResolvedLiveMarket>> {
+  const identity = await mintIdentity(params.mint);
+  if (!identity) {
+    return unknown("Address is not a Solana mint or pool.");
   }
 
+  const discovered = await discoverPools(params.mint);
+  const sources = ["rpc", ...discovered.sources];
+  let pools = discovered.pools;
+  let pinned = params.pinnedPool
+    ? pools.find((pool) => pool.poolAddress === params.pinnedPool)
+    : undefined;
+  if (params.pinnedPool && !pinned) {
+    const looked = await lookupPair(params.pinnedPool);
+    if (looked) {
+      pinned = orientedPool(looked, params.mint);
+      pools = [pinned, ...pools.filter((pool) => pool.poolAddress !== pinned!.poolAddress)];
+      if (!sources.includes(looked.source)) sources.push(looked.source);
+    }
+  }
+
+  const curve = await readPumpfunCurveForMint(params.mint);
+  if (curve && !curve.complete) {
+    const curvePool: DiscoveredPool = {
+      poolAddress: curve.curveAddress,
+      dex: "pumpfun-curve",
+      baseMint: params.mint,
+      quoteMint: WRAPPED_SOL_MINT,
+      quoteSymbol: "SOL",
+      liquidityUsd: Number(curve.virtualSolReserves) / 1e9,
+      source: "pumpfun-curve",
+    };
+    pools = [
+      curvePool,
+      ...pools.filter((pool) => pool.poolAddress !== curve.curveAddress),
+    ];
+    if (!sources.includes("pumpfun-curve")) sources.push("pumpfun-curve");
+  }
+
+  const primary =
+    (params.pinnedPool && pinned) ||
+    pickPrimaryPool(pools, params.pinnedPool) ||
+    (curve && !curve.complete
+      ? pools.find((pool) => pool.dex === "pumpfun-curve")
+      : undefined);
+
+  if (!primary) {
+    return noPool();
+  }
+
+  const venue =
+    primary.dex === "pumpfun" || primary.dex === "pumpfun-curve" || primary.dex === "pump-fun"
+      ? "pumpfun-curve"
+      : "generic";
+  const hasReserves = Boolean(
+    (primary.baseReserve && primary.quoteReserve) ||
+      (curve && !curve.complete),
+  );
+  const quoteMethod: QuoteMethod = await pickQuoteMethod({
+    venue,
+    mint: params.mint,
+    quoteMint: primary.quoteMint,
+    probeAtoms: BigInt(10) ** BigInt(Math.max(identity.decimals, 0)),
+    hasReserves,
+  });
+
+  return {
+    ok: true,
+    value: {
+      pastedAddress: params.pastedAddress,
+      inputAddress: params.pastedAddress,
+      inputKind: params.inputKind,
+      mint: params.mint,
+      activePoolAddress: primary.poolAddress,
+      activeVenue: venue,
+      migrated: null,
+      quoteMint: primary.quoteMint,
+      quoteSymbol: primary.quoteSymbol,
+      dex: venue === "pumpfun-curve" ? "pumpfun-curve" : primary.dex,
+      quoteMethod,
+      sources,
+      pools: poolRows(pools),
+      discoveredPrimary: primary,
+    },
+  };
+}
+
+async function canonicalize(raw: string): Promise<string | null> {
+  const address = normalizeAddress(raw);
+  if (!isContractAddress(address)) {
+    return null;
+  }
+  try {
+    const account = await accountOwner(address);
+    if (account) {
+      return address;
+    }
+  } catch {
+    // Try case recovery below.
+  }
+  if (address !== address.toLowerCase() && address !== address.toUpperCase()) {
+    const recovered = await recoverCanonicalAddress(address);
+    if (recovered) return recovered;
+  } else {
+    const recovered = await recoverCanonicalAddress(address);
+    if (recovered) return recovered;
+  }
+  return address;
+}
+
+async function classifyAndResolve(
+  pastedAddress: string,
+): Promise<DrydockResult<ResolvedLiveMarket>> {
   let account;
   try {
     await ensureMainnet();
-    account = await accountOwner(address);
+    account = await accountOwner(pastedAddress);
   } catch (error) {
     return fail(
       "invalid-request",
@@ -256,38 +398,41 @@ export async function resolveLiveAddress(
       "address",
     );
   }
+
   if (!account) {
-    return unknown(`No mainnet account at ${address}.`);
+    const pair = await lookupPair(pastedAddress);
+    if (pair) {
+      const mint = mintFromPool(pair);
+      return resolveGeneric({
+        pastedAddress,
+        inputKind: "pair",
+        mint,
+        pinnedPool: pair.poolAddress,
+      });
+    }
+    return unknown("Address is not a Solana mint or pool.");
   }
 
-  if (account.owner === DAMM_V1_PROGRAM_ID) {
-    return unsupported("DAMM v1 pools are not supported.");
-  }
-  if (account.owner === DAMM_V2_PROGRAM_ID) {
-    return resolveDammV2(address, address);
-  }
   if (account.owner === DBC_PROGRAM_ID) {
     const client = await getDbcClient();
-    const pool = await client.state.getPool(address);
+    const pool = await client.state.getPool(pastedAddress);
     if (pool) {
-      return resolveDbcPool(address, address);
+      const dbc = await resolveDbcPool(pastedAddress, pastedAddress, "dbc-pool");
+      if (dbc) return dbc;
+      return resolveGeneric({
+        pastedAddress,
+        inputKind: "dbc-pool",
+        mint: pool.poolState.baseMint.toBase58(),
+        pinnedPool: pastedAddress,
+      });
     }
-    const config = await client.state.getPoolConfig(address);
+    const config = await client.state.getPoolConfig(pastedAddress);
     if (!config) {
-      return unsupported("This DBC account is neither a pool nor a config.");
+      return unknown("Address is not a Solana mint or pool.");
     }
-    if (config.migrationOption === 0) {
-      const pools = await client.state.getPoolsByConfig(address);
-      const migrated = pools.some((row) => row.account.poolState.isMigrated === 1);
-      if (migrated) {
-        return unsupported(
-          "This DBC config graduated to DAMM v1, which Drydock does not support.",
-        );
-      }
-    }
-    const pools = await client.state.getPoolsByConfig(address);
+    const pools = await client.state.getPoolsByConfig(pastedAddress);
     if (pools.length === 0) {
-      return unknown(`DBC config ${address} has no pools.`);
+      return noPool();
     }
     if (pools.length > 1) {
       return fail(
@@ -296,14 +441,83 @@ export async function resolveLiveAddress(
         "address",
       );
     }
-    return resolveDbcPool(address, pools[0].publicKey.toBase58());
+    const dbc = await resolveDbcPool(
+      pastedAddress,
+      pools[0].publicKey.toBase58(),
+      "dbc-config",
+    );
+    if (dbc) return dbc;
+    return resolveGeneric({
+      pastedAddress,
+      inputKind: "dbc-config",
+      mint: pools[0].account.poolState.baseMint.toBase58(),
+    });
   }
+
+  if (account.owner === DAMM_V2_PROGRAM_ID) {
+    const successor = await tryDammV2Successor(pastedAddress, pastedAddress);
+    if (successor) return successor;
+    const pair = await lookupPair(pastedAddress);
+    if (pair) {
+      return resolveGeneric({
+        pastedAddress,
+        inputKind: "damm-v2-pool",
+        mint: mintFromPool(pair),
+        pinnedPool: pastedAddress,
+      });
+    }
+    try {
+      const damm = await getDammClient();
+      const pool = await damm.fetchPoolState(new PublicKey(pastedAddress));
+      const mintA = pool.tokenAMint.toBase58();
+      const mintB = pool.tokenBMint.toBase58();
+      const mint =
+        mintB === WRAPPED_SOL_MINT || mintB === USDC_MINT
+          ? mintA
+          : mintA === WRAPPED_SOL_MINT || mintA === USDC_MINT
+            ? mintB
+            : mintA;
+      return resolveGeneric({
+        pastedAddress,
+        inputKind: "damm-v2-pool",
+        mint,
+        pinnedPool: pastedAddress,
+      });
+    } catch {
+      return unknown("Address is not a Solana mint or pool.");
+    }
+  }
+
+  if (account.owner === PUMPFUN_PROGRAM_ID) {
+    const curve = await readPumpfunCurveAccount(pastedAddress);
+    if (!curve) {
+      return unknown("Address is not a Solana mint or pool.");
+    }
+    const pair = await lookupPair(pastedAddress);
+    const mint = pair ? mintFromPool(pair) : undefined;
+    if (!mint) {
+      const discovered = pair ? [pair] : [];
+      void discovered;
+    }
+    if (mint) {
+      return resolveGeneric({
+        pastedAddress,
+        inputKind: "pumpfun-curve",
+        mint,
+        pinnedPool: pastedAddress,
+      });
+    }
+    return unknown("Address is not a Solana mint or pool.");
+  }
+
   if (
     account.owner === TOKEN_PROGRAM_ID ||
     account.owner === TOKEN_2022_PROGRAM_ID
   ) {
     const connection = await ensureMainnet();
-    const parsed = await connection.getParsedAccountInfo(new PublicKey(address));
+    const parsed = await connection.getParsedAccountInfo(
+      new PublicKey(pastedAddress),
+    );
     const data = parsed.value?.data;
     if (
       !data ||
@@ -311,12 +525,79 @@ export async function resolveLiveAddress(
       !("parsed" in data) ||
       (data as { parsed?: { type?: string } }).parsed?.type !== "mint"
     ) {
-      return unsupported("This token account is not a mint.");
+      return unknown("Address is not a Solana mint or pool.");
     }
-    return resolveMint(address, address);
+    const dbc = await tryDbcMint(pastedAddress, pastedAddress, "mint");
+    if (dbc) return dbc;
+    return resolveGeneric({
+      pastedAddress,
+      inputKind: "mint",
+      mint: pastedAddress,
+    });
   }
 
-  return unsupported(
-    "This address is not a Meteora DBC pool, DBC config, mint, or migrated DAMM v2 pool.",
-  );
+  const pair = await lookupPair(pastedAddress);
+  if (pair) {
+    return resolveGeneric({
+      pastedAddress,
+      inputKind: account.owner === DAMM_V1_PROGRAM_ID ? "pair" : "pair",
+      mint: mintFromPool(pair),
+      pinnedPool: pair.poolAddress,
+    });
+  }
+
+  return unknown("Address is not a Solana mint or pool.");
+}
+
+export async function resolveLiveAddress(
+  rawAddress: string,
+): Promise<DrydockResult<ResolvedLiveMarket>> {
+  const trimmed = normalizeAddress(rawAddress);
+  if (!trimmed) {
+    return fail("invalid-request", "address is required", "address");
+  }
+  if (!isContractAddress(trimmed) && !isContractAddress(trimmed.toLowerCase()) && trimmed.length < 32) {
+    return fail("invalid-request", "address is not a Solana account", "address");
+  }
+
+  const cacheKey = `resolve:v6:${trimmed}`;
+  const cached = readFreshCache<ResolvedLiveMarket>(cacheKey, RESOLVE_CACHE_MS);
+  if (cached) {
+    return { ok: true, value: cached.value };
+  }
+  const pending = pendingResolve.get(cacheKey);
+  if (pending) {
+    return pending;
+  }
+
+  const work = (async (): Promise<DrydockResult<ResolvedLiveMarket>> => {
+    let canonical = trimmed;
+    if (!isContractAddress(trimmed)) {
+      const recovered = await recoverCanonicalAddress(trimmed);
+      if (!recovered) {
+        return fail("invalid-request", "address is not a Solana account", "address");
+      }
+      canonical = recovered;
+    } else {
+      const found = await canonicalize(trimmed);
+      if (!found) {
+        return unknown("Address is not a Solana mint or pool.");
+      }
+      canonical = found;
+    }
+    const resolved = await classifyAndResolve(canonical);
+    if (resolved.ok) {
+      resolved.value.pastedAddress = trimmed;
+      resolved.value.inputAddress = trimmed;
+      writeCache(cacheKey, resolved.value, "resolve");
+    }
+    return resolved;
+  })().finally(() => pendingResolve.delete(cacheKey));
+
+  pendingResolve.set(cacheKey, work);
+  return work;
+}
+
+export async function resolveAddressIdentity(rawAddress: string) {
+  return resolveLiveAddress(rawAddress);
 }

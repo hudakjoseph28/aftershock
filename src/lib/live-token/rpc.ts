@@ -138,6 +138,7 @@ export async function fetchJson(
       signal: init?.signal ?? controller.signal,
       headers: {
         accept: "application/json",
+        "user-agent": "AftershockReadOnly/1.1",
         ...(init?.headers ?? {}),
       },
     });

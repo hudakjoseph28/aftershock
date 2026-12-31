@@ -22,6 +22,18 @@ export const METEORA_ALPHA_VAULT_PROGRAM_ID =
 export const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM_ID =
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+export const PUMPFUN_PROGRAM_ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
+export const PUMPSWAP_PROGRAM_ID = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
+export const RAYDIUM_AMM_PROGRAM_ID =
+  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8";
+export const RAYDIUM_CPMM_PROGRAM_ID =
+  "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C";
+export const RAYDIUM_CLMM_PROGRAM_ID =
+  "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK";
+export const RAYDIUM_LAUNCHLAB_PROGRAM_ID =
+  "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj";
+export const ORCA_WHIRLPOOL_PROGRAM_ID =
+  "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
 export const METADATA_PROGRAM_ID =
   "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
 export const WRAPPED_SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -53,4 +65,14 @@ export const GECKO_OHLCV_BASE =
 export const DAMM_V2_API_BASE = "https://damm-v2.datapi.meteora.ag";
 
 export const LIVE_TOKEN_DISCLAIMER =
-  "Read-only mainnet snapshot. Fake money only. No wallet, no transactions, and no writes.";
+  "Read-only analysis. No wallet, no signing, no trading, no automated exits.";
+export const DEXSCREENER_TOKEN_BASE = "https://api.dexscreener.com/latest/dex/tokens";
+export const DEXSCREENER_PAIR_BASE =
+  "https://api.dexscreener.com/latest/dex/pairs/solana";
+export const GECKO_TOKEN_POOLS_BASE =
+  "https://api.geckoterminal.com/api/v2/networks/solana/tokens";
+export const GECKO_POOL_BASE =
+  "https://api.geckoterminal.com/api/v2/networks/solana/pools";
+export const JUPITER_QUOTE_URL = "https://lite-api.jup.ag/swap/v1/quote";
+export const RESOLVE_CACHE_MS = 15_000;
+export const QUOTE_CACHE_MS = 5_000;

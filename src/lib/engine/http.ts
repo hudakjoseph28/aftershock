@@ -5,7 +5,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export function jsonResult<T>(result: DrydockResult<T>): NextResponse {
-  return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+  const status = result.ok
+    ? 200
+    : result.error.code === "quote-failure"
+      ? 502
+      : 400;
+  return NextResponse.json(result, { status });
 }
 
 export async function readJson(request: Request): Promise<unknown> {

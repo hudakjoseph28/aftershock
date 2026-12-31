@@ -7,11 +7,22 @@ import { getPriceFromSqrtPrice as getDammPriceFromSqrtPrice } from "@meteora-ag/
 import { getMint } from "@solana/spl-token";
 import type { PoolState } from "./contract";
 import { atomsToUi, curveProgressBps, decimalToUi } from "./amounts";
-import { POOL_CACHE_MS, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "./constants";
+import {
+  POOL_CACHE_MS,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+  WRAPPED_SOL_MINT,
+} from "./constants";
 import { readCache, readFreshCache, writeCache } from "./cache";
 import { getDammClient, getDbcClient } from "./clients";
 import { ensureMainnet } from "./rpc";
 import type { ResolvedLiveMarket, SectionFreshness } from "./types";
+import { lookupPair, orientedPool } from "./discover";
+import {
+  pumpfunPriceSol,
+  readPumpfunCurveAccount,
+  readPumpfunCurveForMint,
+} from "./pumpfun";
 
 export interface LoadedPool {
   pool: PoolState;
@@ -76,8 +87,8 @@ async function loadDbcPool(market: ResolvedLiveMarket): Promise<LoadedPool> {
   const quoteReserve = BigInt(state.quoteReserve.toString());
   const threshold = BigInt(config.migrationQuoteThreshold.toString());
   const loaded: PoolState = {
-    poolAddress: market.dbcPoolAddress,
-    configAddress: market.dbcConfigAddress,
+    poolAddress: market.dbcPoolAddress ?? market.activePoolAddress,
+    configAddress: market.dbcConfigAddress ?? "",
     baseMint: state.baseMint.toBase58(),
     quoteMint: config.quoteMint.toBase58(),
     sqrtPrice: state.sqrtPrice.toString(),
@@ -156,7 +167,7 @@ async function loadDammPool(market: ResolvedLiveMarket): Promise<LoadedPool> {
       : pool.tokenAVault.toBase58();
 
   const loaded: PoolState = {
-    poolAddress: market.dammV2PoolAddress,
+    poolAddress: market.dammV2PoolAddress ?? market.activePoolAddress,
     configAddress: market.dbcConfigAddress ?? market.dammV2PoolAddress,
     baseMint,
     quoteMint,
@@ -182,6 +193,106 @@ async function loadDammPool(market: ResolvedLiveMarket): Promise<LoadedPool> {
   };
 }
 
+async function loadGenericPool(market: ResolvedLiveMarket): Promise<LoadedPool> {
+  const base = await mintInfo(market.mint);
+  const quoteMint = market.quoteMint || WRAPPED_SOL_MINT;
+  let quoteDecimals = quoteMint === WRAPPED_SOL_MINT ? 9 : 6;
+  try {
+    quoteDecimals = (await mintInfo(quoteMint)).decimals;
+  } catch {
+    // Keep the SOL/USDC default when the quote mint cannot be read.
+  }
+
+  let price = "0";
+  let baseReserve = "0";
+  let quoteReserve = "0";
+  let source = "dexscreener";
+
+  if (market.activeVenue === "pumpfun-curve") {
+    const curve =
+      (await readPumpfunCurveAccount(market.activePoolAddress)) ??
+      (await readPumpfunCurveForMint(market.mint));
+    if (!curve) {
+      throw new Error("Pump.fun bonding curve could not be read.");
+    }
+    baseReserve = atomsToUi(curve.virtualTokenReserves, base.decimals);
+    quoteReserve = atomsToUi(curve.virtualSolReserves, 9);
+    price = pumpfunPriceSol(curve, base.decimals);
+    source = "pumpfun-curve";
+  } else {
+    const discovered =
+      market.discoveredPrimary ??
+      orientedPool(
+        (await lookupPair(market.activePoolAddress)) ?? {
+          poolAddress: market.activePoolAddress,
+          dex: market.dex,
+          baseMint: market.mint,
+          quoteMint,
+          liquidityUsd: 0,
+          source: "dexscreener",
+        },
+        market.mint,
+      );
+    price = discovered.priceNative || "0";
+    baseReserve = discovered.baseReserve || "0";
+    quoteReserve = discovered.quoteReserve || "0";
+    source = discovered.source;
+    if (
+      (baseReserve === "0" || quoteReserve === "0" || price === "0")
+    ) {
+      const gecko = await lookupPair(market.activePoolAddress);
+      if (gecko) {
+        const oriented = orientedPool(gecko, market.mint);
+        price = price === "0" ? oriented.priceNative || price : price;
+        if (oriented.baseReserve && baseReserve === "0") {
+          baseReserve = oriented.baseReserve;
+        }
+        if (oriented.quoteReserve && quoteReserve === "0") {
+          quoteReserve = oriented.quoteReserve;
+        }
+        if (
+          (baseReserve === "0" || quoteReserve === "0") &&
+          oriented.liquidityUsd > 0 &&
+          Number(price) > 0
+        ) {
+          if (quoteReserve === "0") {
+            quoteReserve = String(oriented.liquidityUsd / 2);
+          }
+          if (baseReserve === "0" && Number(price) > 0) {
+            baseReserve = String(Number(quoteReserve) / Number(price));
+          }
+        }
+        source = oriented.source;
+      }
+    }
+  }
+
+  const loaded: PoolState = {
+    poolAddress: market.activePoolAddress,
+    configAddress: null as unknown as string,
+    baseMint: market.mint,
+    quoteMint,
+    sqrtPrice: null as unknown as string,
+    price,
+    quoteReserve,
+    baseReserve,
+    migrationQuoteThreshold: null as unknown as string,
+    curveProgressBps: null as unknown as number,
+    migrated: (market.migrated ?? false) as boolean,
+  };
+  return {
+    pool: loaded,
+    decimals: base.decimals,
+    supplyAtoms: base.supply,
+    quoteDecimals,
+    freshness: {
+      status: "ok",
+      fetchedAtUnix: Math.floor(Date.now() / 1000),
+      source,
+    },
+  };
+}
+
 export async function loadPoolState(
   market: ResolvedLiveMarket,
 ): Promise<LoadedPool> {
@@ -202,7 +313,9 @@ export async function loadPoolState(
     const loaded =
       market.activeVenue === "damm-v2"
         ? await loadDammPool(market)
-        : await loadDbcPool(market);
+        : market.activeVenue === "dbc"
+          ? await loadDbcPool(market)
+          : await loadGenericPool(market);
     const stored = writeCache(cacheKey, loaded, loaded.freshness.source ?? "rpc");
     return {
       ...loaded,

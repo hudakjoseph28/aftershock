@@ -14,9 +14,25 @@
  * Deadline scope: 31 December 2026 23:59 UTC.
  */
 
-export const DRYDOCK_CONTRACT_VERSION = "1.0.0";
+export const DRYDOCK_CONTRACT_VERSION = "1.1.0";
 
-export type QuoteKind = "mock" | "dbc";
+export type QuoteKind =
+  | "mock"
+  | "dbc"
+  | "live"
+  | "damm-v2"
+  | "aggregator"
+  | "constant-product";
+
+export type QuoteMethod = "dbc" | "damm-v2" | "aggregator" | "constant-product";
+
+export type InputKind =
+  | "mint"
+  | "pair"
+  | "dbc-pool"
+  | "dbc-config"
+  | "damm-v2-pool"
+  | "pumpfun-curve";
 
 export type SimulationMode = "design" | "live";
 
@@ -45,6 +61,10 @@ export type EngineErrorCode =
   | "invalid-request"
   | "unknown-preset"
   | "unknown-mint"
+  | "unknown-address"
+  | "no-pool"
+  | "quote-failure"
+  | "holders-unavailable"
   | "not-dbc"
   | "unsupported-trigger"
   | "step-limit"
@@ -260,6 +280,13 @@ export interface Fill {
   note?: string;
 }
 
+export interface PrimaryPool {
+  poolAddress: string;
+  dex: string;
+  quoteMint: string;
+  quoteSymbol?: string;
+}
+
 export interface PoolState {
   poolAddress: string;
   configAddress: string;
@@ -287,12 +314,17 @@ export interface LiveHolder {
 
 export interface LiveTokenSnapshot {
   address: string;
+  inputAddress?: string;
+  inputKind?: InputKind;
   mint: string;
   name?: string;
   symbol?: string;
   decimals: number;
   supply: DecimalAmount;
   fetchedAtUnix: number;
+  quoteMethod?: QuoteMethod;
+  marketCapQuote?: DecimalAmount;
+  primaryPool?: PrimaryPool;
   pool: PoolState;
   candles: Candle[];
   holders: LiveHolder[];
@@ -369,8 +401,15 @@ export interface GetEngineInfoRequest {
   unused?: never;
 }
 
+export interface EngineCapabilities {
+  anySolanaMintOrPair: boolean;
+  heliusConfigured: boolean;
+  corsChromeExtension: boolean;
+}
+
 export interface GetEngineInfoResponse {
   engine: EngineMeta;
+  capabilities?: EngineCapabilities;
 }
 
 export interface ListPresetsRequest {
@@ -398,9 +437,13 @@ export interface QuoteTradeRequest {
 
 export interface QuoteTradeResponse {
   engine: EngineMeta;
+  mint?: string;
+  inputKind?: InputKind;
+  quoteMethod?: QuoteMethod;
   side: TradeSide;
   amountIn: DecimalAmount;
   amountOut: DecimalAmount;
+  amountOutAsset?: string;
   feeQuote: DecimalAmount;
   feeBps: number;
   priceImpact: PriceImpact;
@@ -415,6 +458,7 @@ export interface RunScenarioRequest {
 
 export interface RunScenarioResponse {
   engine: EngineMeta;
+  quoteMethod?: QuoteMethod;
   result: SimulationResult;
 }
 
@@ -479,6 +523,7 @@ export interface ImpactPreviewRow {
 export interface ImpactPreviewResponse {
   engine: EngineMeta;
   sellerGroupId: string;
+  quoteMethod?: QuoteMethod;
   rows: ImpactPreviewRow[];
 }
 
@@ -500,6 +545,7 @@ export interface CompareExitPathsRequest {
 
 export interface CompareExitPathsResponse {
   engine: EngineMeta;
+  quoteMethod?: QuoteMethod;
   chartDump: ExitPathSummary;
   offChartThenLaterSell: ExitPathSummary;
 }

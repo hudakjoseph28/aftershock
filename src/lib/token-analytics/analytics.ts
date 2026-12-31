@@ -43,6 +43,7 @@ export interface HolderSellImpact {
   supplyShareBps: number;
   quoteOut: string | null;
   feeQuote: string | null;
+  quoteMethod?: string;
   priceImpact: PriceImpact | null;
   status: "quoted" | "unknown";
   reason?: string;
@@ -51,6 +52,8 @@ export interface HolderSellImpact {
 export interface TokenAnalyticsResponse {
   engine: EngineMeta;
   mint: string;
+  inputKind?: string;
+  quoteMethod?: string;
   poolAddress: string;
   supply: string;
   priceQuote: string;
@@ -62,6 +65,13 @@ export interface TokenAnalyticsResponse {
   }>;
   volume: VolumeBreakdown;
   wallets: WalletFlow[];
+  topHolders: Array<{
+    wallet: string;
+    amount: string;
+    supplyShareBps: number;
+    label: string | null;
+    isPoolInventory: boolean;
+  }>;
   topHolderSells: HolderSellImpact[];
   tapeTradeCount: number;
   tapePools: string[];
@@ -224,6 +234,7 @@ export async function loadTokenAnalytics(
       supplyShareBps: holder.supplyShareBps,
       quoteOut: quoted.value.amountOut,
       feeQuote: quoted.value.feeQuote,
+      quoteMethod: quoted.value.quoteMethod ?? context.value.market.quoteMethod,
       priceImpact: quoted.value.priceImpact,
       status: "quoted",
     });
@@ -232,6 +243,8 @@ export async function loadTokenAnalytics(
   return ok({
     engine: engineMeta(),
     mint: context.value.market.mint,
+    inputKind: context.value.market.inputKind,
+    quoteMethod: context.value.market.quoteMethod,
     poolAddress: context.value.market.activePoolAddress,
     supply,
     priceQuote: context.value.pool.pool.price,
@@ -243,6 +256,13 @@ export async function loadTokenAnalytics(
     })),
     volume: volumeOf(tape.trades),
     wallets,
+    topHolders: holders.slice(0, topHolderLimit).map((holder) => ({
+      wallet: holder.owner,
+      amount: holder.amount,
+      supplyShareBps: holder.supplyShareBps,
+      label: holder.label ?? null,
+      isPoolInventory: holder.isPoolInventory,
+    })),
     topHolderSells,
     tapeTradeCount: tape.trades.length,
     tapePools: tape.poolAddresses,

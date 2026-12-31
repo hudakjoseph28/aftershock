@@ -32,11 +32,11 @@ describe("drydock DBC quotes", () => {
     const info = await drydockEngine.getEngineInfo();
     assert.equal(info.ok, true);
     if (!info.ok) return;
-    assert.equal(info.value.engine.quoteKind, "dbc");
+    assert.equal(info.value.engine.quoteKind, "live");
     assert.equal(info.value.engine.fakeMoney, true);
     assert.equal(info.value.engine.wallet, false);
     assert.equal(info.value.engine.transactions, false);
-    assert.match(info.value.engine.disclaimer, /SIMULATED/);
+    assert.match(info.value.engine.disclaimer, /Read-only analysis/);
   });
 
   it("quotes 0.01 SOL on the small practice curve at about 13.8% of supply", async () => {

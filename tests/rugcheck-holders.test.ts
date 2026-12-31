@@ -5,6 +5,8 @@ import type { ResolvedLiveMarket } from "@/lib/live-token/types";
 
 const market: ResolvedLiveMarket = {
   pastedAddress: "mint",
+  inputAddress: "mint",
+  inputKind: "mint",
   mint: "mint",
   dbcPoolAddress: "F7ZRywHp7sAEhRLrjXvuPwVDqwrugoMUAri4nukpSmdc",
   activePoolAddress: "F7ZRywHp7sAEhRLrjXvuPwVDqwrugoMUAri4nukpSmdc",
@@ -12,6 +14,11 @@ const market: ResolvedLiveMarket = {
   migrated: false,
   creator: "Creator11111111111111111111111111111111111",
   baseVault: "HU9kSPfqKkWcGwABXPTSBgL4U1a6Qv5WoADVfcs5xvcn",
+  quoteMint: "So11111111111111111111111111111111111111112",
+  dex: "meteora-dbc",
+  quoteMethod: "dbc",
+  sources: ["rpc"],
+  pools: [],
 };
 
 describe("rugcheck holder parsing", () => {

@@ -66,6 +66,11 @@ export interface SimSession {
   dammFeeBps: number;
   approximateDynamicFee: boolean;
   compounding: boolean;
+  venue?: "dbc" | "damm-v2" | "constant-product";
+  quoteMethod?: "dbc" | "damm-v2" | "aggregator" | "constant-product";
+  cpBaseReserveAtoms?: bigint;
+  cpQuoteReserveAtoms?: bigint;
+  cpFeeBps?: number;
 }
 
 function bn(value: string | number | BN): BN {
@@ -236,10 +241,23 @@ export function cloneSession(session: SimSession): SimSession {
     dammPool: session.dammPool ? cloneDammPool(session.dammPool) : undefined,
     holders: cloneHolders(session.holders),
     soldByGroup: { ...session.soldByGroup },
+    cpBaseReserveAtoms: session.cpBaseReserveAtoms,
+    cpQuoteReserveAtoms: session.cpQuoteReserveAtoms,
   };
 }
 
 export function currentPrice(session: SimSession): string {
+  if (session.venue === "constant-product") {
+    const base = session.cpBaseReserveAtoms ?? BigInt(0);
+    const quote = session.cpQuoteReserveAtoms ?? BigInt(0);
+    if (base <= BigInt(0) || quote <= BigInt(0)) {
+      return "0";
+    }
+    const baseUi = Number(base) / 10 ** session.baseDecimals;
+    const quoteUi = Number(quote) / 10 ** session.quoteDecimals;
+    if (!(baseUi > 0)) return "0";
+    return (quoteUi / baseUi).toFixed(18).replace(/\.?0+$/, "");
+  }
   if (session.migrated && session.dammPool) {
     return dammPrice(
       session.dammPool.sqrtPrice,
@@ -266,7 +284,9 @@ export function currentMarketCap(session: SimSession): string {
 }
 
 export function chartPoint(session: SimSession): ChartPoint {
-  const quoteReserve = session.migrated && session.dammPool
+  const quoteReserve = session.venue === "constant-product"
+    ? formatUiAmount(session.cpQuoteReserveAtoms ?? BigInt(0), session.quoteDecimals)
+    : session.migrated && session.dammPool
     ? formatUiAmount(dammQuoteReserve(session.dammPool, session.quoteDecimals), session.quoteDecimals)
     : formatQuoteReserve(session.dbcPool, session.quoteDecimals);
   return {
@@ -281,6 +301,27 @@ export function chartPoint(session: SimSession): ChartPoint {
 
 export function toPoolState(session: SimSession): PoolState {
   const migrated = session.migrated;
+  if (session.venue === "constant-product") {
+    return {
+      poolAddress: session.poolAddress,
+      configAddress: null as unknown as string,
+      baseMint: session.baseMint,
+      quoteMint: session.quoteMint,
+      sqrtPrice: null as unknown as string,
+      price: currentPrice(session),
+      quoteReserve: formatUiAmount(
+        session.cpQuoteReserveAtoms ?? BigInt(0),
+        session.quoteDecimals,
+      ),
+      baseReserve: formatUiAmount(
+        session.cpBaseReserveAtoms ?? BigInt(0),
+        session.baseDecimals,
+      ),
+      migrationQuoteThreshold: null as unknown as string,
+      curveProgressBps: null as unknown as number,
+      migrated: false,
+    };
+  }
   const sqrt = migrated && session.dammPool
     ? session.dammPool.sqrtPrice.toString(10)
     : session.dbcPool.poolState.sqrtPrice.toString(10);
@@ -398,7 +439,53 @@ export function executeTrade(
   let fillQuote;
   let continuedOnDamm = false;
   let unfilled = BigInt(0);
-  if (side === "buy") {
+  if (session.venue === "constant-product") {
+    const feeBps = session.cpFeeBps ?? 25;
+    const base = session.cpBaseReserveAtoms ?? BigInt(0);
+    const quote = session.cpQuoteReserveAtoms ?? BigInt(0);
+    if (base <= BigInt(0) || quote <= BigInt(0)) {
+      throw Object.assign(
+        new Error(
+          "Aggregator quote failed and constant-product fallback could not be computed.",
+        ),
+        { code: "quote-failure" },
+      );
+    }
+    const feeGross = (amountIn * BigInt(feeBps)) / BigInt(10_000);
+    const inAfterFee = amountIn - feeGross;
+    const amountOut =
+      side === "sell"
+        ? (quote * inAfterFee) / (base + inAfterFee)
+        : (base * inAfterFee) / (quote + inAfterFee);
+    if (amountOut < BigInt(0)) {
+      throw Object.assign(
+        new Error(
+          "Aggregator quote failed and constant-product fallback could not be computed.",
+        ),
+        { code: "quote-failure" },
+      );
+    }
+    if (side === "sell") {
+      session.cpBaseReserveAtoms = base + inAfterFee;
+      session.cpQuoteReserveAtoms = quote - amountOut;
+    } else {
+      session.cpQuoteReserveAtoms = quote + inAfterFee;
+      session.cpBaseReserveAtoms = base - amountOut;
+    }
+    const priceAfter = currentPrice(session);
+    fillQuote = {
+      amountIn,
+      amountOut,
+      feeGross,
+      feeBps,
+      impactBps:
+        Number(priceBefore) > 0
+          ? Math.round((Number(priceAfter) / Number(priceBefore) - 1) * 10_000)
+          : 0,
+      quoteDelta: side === "sell" ? amountOut : amountIn,
+      baseDelta: side === "sell" ? amountIn : amountOut,
+    };
+  } else if (side === "buy") {
     const bought = spendBuy(session, amountIn);
     fillQuote = bought.quote;
     continuedOnDamm = bought.continuedOnDamm;
@@ -526,13 +613,16 @@ export function executeTrade(
       side === "buy" ? session.baseDecimals : session.quoteDecimals,
     ),
     feeQuote,
-    feeBps: session.migrated
-      ? fillQuote.feeBps
-      : dbcFeeBps(session.dbcConfig, session.dbcPool, currentPoint(session)),
+    feeBps:
+      session.venue === "constant-product" || session.migrated
+        ? fillQuote.feeBps
+        : dbcFeeBps(session.dbcConfig, session.dbcPool, currentPoint(session)),
     priceBefore,
     priceAfter: currentPrice(session),
     priceImpact: impact,
-    quoteKind: "dbc",
+    quoteKind:
+      session.quoteMethod ??
+      (session.venue === "constant-product" ? "constant-product" : "dbc"),
   };
   if (continuedOnDamm && unfilled === BigInt(0)) {
     fill.note =

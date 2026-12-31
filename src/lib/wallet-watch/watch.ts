@@ -62,6 +62,8 @@ export interface WatchedWallet {
 export interface WalletWatchResponse {
   engine: EngineMeta;
   mint: string;
+  inputKind?: string;
+  quoteMethod?: string;
   poolAddress: string;
   supply: string;
   priceQuote: string;
@@ -221,6 +223,8 @@ async function buildWatch(
   return ok({
     engine: engineMeta(),
     mint: context.value.market.mint,
+    inputKind: context.value.market.inputKind,
+    quoteMethod: context.value.market.quoteMethod,
     poolAddress: context.value.market.activePoolAddress,
     supply,
     priceQuote: context.value.pool.pool.price,

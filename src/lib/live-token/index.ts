@@ -26,6 +26,7 @@ export {
   liveTokenApi,
 } from "./load";
 export { resolveLiveAddress } from "./resolve";
+export { resolveAddress } from "./resolve-api";
 export type {
   LiveTokenFreshness,
   LiveTokenLoadValue,

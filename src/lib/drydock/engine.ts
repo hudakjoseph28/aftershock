@@ -30,6 +30,9 @@ import type {
 import { formatUiAmount, parseUiAmount } from "./amounts";
 import { cachedLive, loadLiveSession, pollLiveDisplay, subscribeLiveDisplay } from "./live";
 import { loadSolUsd } from "@/lib/live-token/usd";
+import { LIVE_TOKEN_ENGINE } from "@/lib/live-token/engine";
+import { quoteGenericLive } from "@/lib/live-token/live-quote";
+import { resolveLiveAddress } from "@/lib/live-token/resolve";
 import { LAUNCH_PRESETS } from "./presets";
 import { engineMeta, errorMessage, fail, ok } from "./result";
 import { runScenarioSession } from "./scenario";
@@ -61,6 +64,10 @@ function codedError(error: unknown): {
     code === "invalid-request" ||
     code === "unknown-preset" ||
     code === "unknown-mint" ||
+    code === "unknown-address" ||
+    code === "no-pool" ||
+    code === "quote-failure" ||
+    code === "holders-unavailable" ||
     code === "not-dbc" ||
     code === "unsupported-trigger" ||
     code === "step-limit" ||
@@ -74,6 +81,9 @@ function codedError(error: unknown): {
   }
   if (/completed|curve complete/i.test(message)) {
     return { code: "curve-complete", message };
+  }
+  if (/liquidity|insufficient/i.test(message)) {
+    return { code: "quote-failure", message };
   }
   return { code: "invalid-request", message };
 }
@@ -198,7 +208,14 @@ export class DbcDrydockEngine implements DrydockEngine {
   ): Promise<DrydockResult<GetEngineInfoResponse>> {
     void req;
     const solUsd = await loadSolUsd();
-    return ok({ engine: { ...engineMeta(), solUsd } });
+    return ok({
+      engine: { ...LIVE_TOKEN_ENGINE, solUsd },
+      capabilities: {
+        anySolanaMintOrPair: true,
+        heliusConfigured: Boolean(process.env.HELIUS_API_KEY?.trim()),
+        corsChromeExtension: true,
+      },
+    });
   }
 
   async listPresets(
@@ -215,6 +232,12 @@ export class DbcDrydockEngine implements DrydockEngine {
     req: QuoteTradeRequest,
   ): Promise<DrydockResult<QuoteTradeResponse>> {
     try {
+      if (req.mode === "live") {
+        const generic = await quoteGenericLive(req);
+        if (generic) {
+          return generic;
+        }
+      }
       const session = await sessionForMode(req);
       if (req.elapsedSeconds) {
         advanceClock(session, req.elapsedSeconds);
@@ -227,11 +250,33 @@ export class DbcDrydockEngine implements DrydockEngine {
         req.amountQuote,
         req.amountBase,
       );
+      const live =
+        req.mode === "live" && req.liveAddress
+          ? await resolveLiveAddress(req.liveAddress)
+          : null;
       return ok({
-        engine: engineMeta(session.approximateDynamicFee),
+        engine:
+          req.mode === "live"
+            ? {
+                ...LIVE_TOKEN_ENGINE,
+                quoteKind: session.quoteMethod ?? (session.migrated ? "damm-v2" : "dbc"),
+              }
+            : engineMeta(session.approximateDynamicFee),
+        mint: live?.ok ? live.value.mint : undefined,
+        inputKind: live?.ok ? live.value.inputKind : undefined,
+        quoteMethod:
+          req.mode === "live"
+            ? session.quoteMethod ?? (session.migrated ? "damm-v2" : "dbc")
+            : undefined,
         side: req.side,
         amountIn: fill.amountIn,
         amountOut: fill.amountOut,
+        amountOutAsset:
+          req.side === "sell"
+            ? session.quoteMint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+              ? "USDC"
+              : "SOL"
+            : undefined,
         feeQuote: fill.feeQuote,
         feeBps: fill.feeBps,
         priceImpact: fill.priceImpact,
@@ -262,7 +307,19 @@ export class DbcDrydockEngine implements DrydockEngine {
       const ran = runScenarioSession(session, scenario);
       const result = ran.result;
       return ok({
-        engine: result.engine,
+        engine:
+          scenario.mode === "live"
+            ? {
+                ...LIVE_TOKEN_ENGINE,
+                quoteKind:
+                  session.quoteMethod ??
+                  (session.migrated ? "damm-v2" : "dbc"),
+              }
+            : result.engine,
+        quoteMethod:
+          scenario.mode === "live"
+            ? session.quoteMethod ?? (session.migrated ? "damm-v2" : "dbc")
+            : undefined,
         result,
       });
     } catch (error) {
@@ -284,7 +341,7 @@ export class DbcDrydockEngine implements DrydockEngine {
         req.candleLimit ?? 1000,
       );
       return ok({
-        engine: engineMeta(live.session.approximateDynamicFee),
+        engine: LIVE_TOKEN_ENGINE,
         snapshot: live.snapshot,
       });
     } catch (error) {
@@ -309,7 +366,7 @@ export class DbcDrydockEngine implements DrydockEngine {
       const polled = await pollLiveDisplay(req);
       if (!polled.ok) return polled;
       return ok({
-        engine: engineMeta(),
+        engine: LIVE_TOKEN_ENGINE,
         snapshot: polled.value.snapshot,
         cursor: polled.value.cursor,
         changed: polled.value.changed,
@@ -339,6 +396,68 @@ export class DbcDrydockEngine implements DrydockEngine {
     req: ImpactPreviewRequest,
   ): Promise<DrydockResult<ImpactPreviewResponse>> {
     try {
+      if (req.mode === "live" && req.liveAddress) {
+        const resolved = await resolveLiveAddress(req.liveAddress);
+        if (!resolved.ok) {
+          return resolved;
+        }
+        if (
+          resolved.value.activeVenue !== "dbc" &&
+          resolved.value.activeVenue !== "damm-v2"
+        ) {
+          const sellerGroupId = req.sellerGroupId ?? "dev-bag";
+          const shares = req.supplyShareBpsList ?? [100, 300, 500, 1000];
+          const loaded = await loadLiveSession(req.liveAddress);
+          const supplyAtoms = loaded.session.totalSupplyAtoms;
+          const rows: ImpactPreviewRow[] = [];
+          let quoteMethod = resolved.value.quoteMethod;
+          for (const supplyShareBps of shares) {
+            const tokenAtoms =
+              (supplyAtoms * BigInt(supplyShareBps)) / BigInt(10_000);
+            const amountBase = formatUiAmount(
+              tokenAtoms,
+              loaded.session.baseDecimals,
+            );
+            const quoted = await quoteGenericLive({
+              mode: "live",
+              liveAddress: req.liveAddress,
+              side: "sell",
+              amountBase,
+            });
+            if (!quoted || !quoted.ok) {
+              const price = loaded.snapshot.pool.price;
+              rows.push({
+                supplyShareBps,
+                tokenAmount: amountBase,
+                quoteOut: "0",
+                feeQuote: "0",
+                priceImpact: {
+                  priceBefore: price,
+                  priceAfter: price,
+                  impactBps: 0,
+                  quoteDelta: "0",
+                  baseDelta: "0",
+                },
+              });
+              continue;
+            }
+            quoteMethod = quoted.value.quoteMethod ?? quoteMethod;
+            rows.push({
+              supplyShareBps,
+              tokenAmount: quoted.value.amountIn,
+              quoteOut: quoted.value.amountOut,
+              feeQuote: quoted.value.feeQuote,
+              priceImpact: quoted.value.priceImpact,
+            });
+          }
+          return ok({
+            engine: { ...LIVE_TOKEN_ENGINE, quoteKind: quoteMethod },
+            sellerGroupId,
+            quoteMethod,
+            rows,
+          });
+        }
+      }
       const session = await sessionForMode(req);
       const sellerGroupId = req.sellerGroupId ?? "dev-bag";
       const seller = session.holders.find((group) => group.id === sellerGroupId);
@@ -384,8 +503,19 @@ export class DbcDrydockEngine implements DrydockEngine {
         });
       }
       return ok({
-        engine: engineMeta(session.approximateDynamicFee),
+        engine:
+          req.mode === "live"
+            ? {
+                ...LIVE_TOKEN_ENGINE,
+                quoteKind:
+                  session.quoteMethod ?? (session.migrated ? "damm-v2" : "dbc"),
+              }
+            : engineMeta(session.approximateDynamicFee),
         sellerGroupId,
+        quoteMethod:
+          req.mode === "live"
+            ? session.quoteMethod ?? (session.migrated ? "damm-v2" : "dbc")
+            : undefined,
         rows,
       });
     } catch (error) {
@@ -479,7 +609,18 @@ export class DbcDrydockEngine implements DrydockEngine {
       };
 
       return ok({
-        engine: engineMeta(start.approximateDynamicFee),
+        engine:
+          req.mode === "live"
+            ? {
+                ...LIVE_TOKEN_ENGINE,
+                quoteKind:
+                  start.quoteMethod ?? (start.migrated ? "damm-v2" : "dbc"),
+              }
+            : engineMeta(start.approximateDynamicFee),
+        quoteMethod:
+          req.mode === "live"
+            ? start.quoteMethod ?? (start.migrated ? "damm-v2" : "dbc")
+            : undefined,
         chartDump,
         offChartThenLaterSell,
       });

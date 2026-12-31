@@ -43,7 +43,7 @@ describe("live-token mainnet read", () => {
     const { snapshot, freshness } = loaded.value;
     assert.equal(snapshot.mint, SAMPLE_LIVE_MINT);
     assert.equal(snapshot.source, "mainnet");
-    assert.equal(snapshot.quoteKind, "dbc");
+    assert.equal(snapshot.quoteKind, "live");
     assert.equal(snapshot.pool.poolAddress, SAMPLE_LIVE_POOL);
     assert.equal(snapshot.pool.migrated, false);
     assert.equal(snapshot.pool.baseMint, SAMPLE_LIVE_MINT);
@@ -128,22 +128,22 @@ describe("live-token mainnet read", () => {
     }
   });
 
-  it("rejects a non-DBC mint and a DAMM v1 graduation", async (t) => {
+  it("loads a non-Meteora mint instead of returning not-dbc", async (t) => {
     if (!(await networkAvailable())) {
       t.skip("mainnet RPC is unreachable");
       return;
     }
 
-    const usdc = await loadLiveToken({ address: USDC });
-    assert.equal(usdc.ok, false);
-    if (!usdc.ok) {
-      assert.equal(usdc.error.code, "not-dbc");
+    const usdc = await loadLiveToken({ address: USDC, candleLimit: 3 });
+    assert.equal(usdc.ok, true);
+    if (usdc.ok) {
+      assert.notEqual(usdc.value.snapshot.quoteMethod, undefined);
+      assert.equal(usdc.value.snapshot.mint, USDC);
     }
 
-    const dammV1 = await loadLiveToken({ address: DAMM_V1_MINT });
-    assert.equal(dammV1.ok, false);
+    const dammV1 = await loadLiveToken({ address: DAMM_V1_MINT, candleLimit: 3 });
     if (!dammV1.ok) {
-      assert.match(dammV1.error.message, /DAMM v1/i);
+      assert.notEqual(dammV1.error.code, "not-dbc");
     }
   });
 

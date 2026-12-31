@@ -81,7 +81,7 @@ async function buildCoreSnapshot(
     );
   }
 
-  const client = await getDbcClient();
+  const client = market.dbcPoolAddress ? await getDbcClient() : null;
   const interval = req.candleIntervalSeconds ?? DEFAULT_CANDLE_INTERVAL_SECONDS;
   const [candles, metadata, solUsd] = await Promise.all([
     loadCandles(market, interval, req.candleLimit),
@@ -94,12 +94,22 @@ async function buildCoreSnapshot(
   const capQuote = String(Number(loaded.pool.price) * Number(supply));
   const snapshot: LiveTokenSnapshot = {
     address: req.address.trim(),
+    inputAddress: req.address.trim(),
+    inputKind: market.inputKind,
     mint: market.mint,
     name: metadata.metadata.name,
     symbol: metadata.metadata.symbol,
     decimals: loaded.decimals,
     supply,
     fetchedAtUnix: Math.floor(Date.now() / 1000),
+    quoteMethod: market.quoteMethod,
+    marketCapQuote: capQuote,
+    primaryPool: {
+      poolAddress: market.activePoolAddress,
+      dex: market.dex,
+      quoteMint: loaded.pool.quoteMint,
+      quoteSymbol: market.quoteSymbol,
+    },
     pool: loaded.pool,
     candles: candles.candles,
     holders: [],
@@ -107,7 +117,7 @@ async function buildCoreSnapshot(
     creator: deferredCreator(market.creator),
     suspectedBundles: [],
     source: "mainnet",
-    quoteKind: "dbc",
+    quoteKind: "live",
     imageUrl: metadata.metadata.imageUrl,
     candleIntervalSeconds: interval,
     solUsd,

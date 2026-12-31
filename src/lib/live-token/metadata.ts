@@ -53,7 +53,7 @@ async function imageFromUri(uri?: string): Promise<string | undefined> {
 }
 
 export async function loadTokenMetadata(
-  client: DynamicBondingCurveClient,
+  client: DynamicBondingCurveClient | null,
   mint: string,
   dbcPoolAddress?: string,
 ): Promise<{ metadata: TokenMetadata; freshness: SectionFreshness }> {
@@ -72,7 +72,7 @@ export async function loadTokenMetadata(
 
   try {
     let dbcName: string | undefined;
-    if (dbcPoolAddress) {
+    if (dbcPoolAddress && client) {
       const poolMeta = await client.state.getPoolMetadata(dbcPoolAddress);
       dbcName = poolMeta?.name?.trim() || undefined;
     }

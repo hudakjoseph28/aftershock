@@ -16,7 +16,13 @@
 
 export const DRYDOCK_CONTRACT_VERSION = "1.0.0";
 
-export type QuoteKind = "mock" | "dbc";
+export type QuoteKind =
+  | "mock"
+  | "dbc"
+  | "live"
+  | "damm-v2"
+  | "aggregator"
+  | "constant-product";
 
 export type SimulationMode = "design" | "live";
 
@@ -45,6 +51,10 @@ export type EngineErrorCode =
   | "invalid-request"
   | "unknown-preset"
   | "unknown-mint"
+  | "unknown-address"
+  | "no-pool"
+  | "quote-failure"
+  | "holders-unavailable"
   | "not-dbc"
   | "unsupported-trigger"
   | "step-limit"
@@ -287,6 +297,8 @@ export interface LiveHolder {
 
 export interface LiveTokenSnapshot {
   address: string;
+  inputAddress?: string;
+  inputKind?: string;
   mint: string;
   name?: string;
   symbol?: string;
@@ -300,6 +312,9 @@ export interface LiveTokenSnapshot {
   /** `mock` until the engine reads mainnet. */
   source: "mock" | "mainnet";
   quoteKind: QuoteKind;
+  quoteMethod?: string;
+  marketCapQuote?: DecimalAmount;
+  primaryPool?: { poolAddress: string; dex: string; quoteMint: string };
   imageUrl?: string;
   totalHolders?: number;
   candleIntervalSeconds?: number;
@@ -371,6 +386,11 @@ export interface GetEngineInfoRequest {
 
 export interface GetEngineInfoResponse {
   engine: EngineMeta;
+  capabilities?: {
+    anySolanaMintOrPair: boolean;
+    heliusConfigured: boolean;
+    corsChromeExtension: boolean;
+  };
 }
 
 export interface ListPresetsRequest {
