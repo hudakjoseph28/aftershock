@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <a href="https://aftershock.apps.grok.bot"><b>Live demo</b></a> ·
-  <a href="https://aftershock.apps.grok.bot/downloads/aftershock-extension.zip"><b>Download Chrome extension</b></a> ·
+  <a href="https://aftershock-solana.vercel.app"><b>Live demo</b></a> ·
+  <a href="https://aftershock-solana.vercel.app/downloads/aftershock-extension.zip"><b>Download Chrome extension</b></a> ·
   <a href="#install-the-extension"><b>Install guide</b></a> ·
   <a href="#stress-test"><b>Stress test</b></a>
 </p>
 
-**Live demo: [https://aftershock.apps.grok.bot](https://aftershock.apps.grok.bot)**
+**Live demo: [https://aftershock-solana.vercel.app](https://aftershock-solana.vercel.app)**
 
 Aftershock is a read-only Solana memecoin risk tool. The main product is a Chrome extension that floats a glass panel over the trading terminals you already use (Axiom, GMGN, Dexscreener, fomo, pump.fun). The website adds the download, the install guide, and a browser version of the same analysis. Open any Solana coin and Aftershock shows what happens to the chart if the top holders, one wallet, or a share of supply sells, drawn as projected candles on the real chart.
 
@@ -29,14 +29,14 @@ Aftershock is a read-only Solana memecoin risk tool. The main product is a Chrom
 
 This is the main way to use Aftershock.
 
-1. **Download the ZIP** from [the live site](https://aftershock.apps.grok.bot/downloads/aftershock-extension.zip), or build it from this repo with `npm run build:extension` (writes `public/downloads/aftershock-extension.zip`).
+1. **Download the ZIP** from [the live site](https://aftershock-solana.vercel.app/downloads/aftershock-extension.zip), or build it from this repo with `npm run build:extension` (writes `public/downloads/aftershock-extension.zip`).
 2. **Unzip the file** and keep the folder on your computer.
 3. **Open Chrome extensions**: paste `chrome://extensions` into the address bar and press Enter.
 4. **Enable Developer mode** with the toggle in the top right.
 5. **Click Load unpacked** and select the unzipped folder (the one that contains `manifest.json`). From a repo checkout you can also select `extension/` directly.
 6. **Open a coin** on Axiom, GMGN, Dexscreener, fomo or pump.fun, then press **Alt + Shift + A** (Option + Shift + A on Mac) or reload the tab to open the floating panel.
 
-The extension talks to the hosted API at `https://aftershock.apps.grok.bot` by default, so nothing else needs to run.
+The extension talks to the hosted API at `https://aftershock-solana.vercel.app` by default, so nothing else needs to run.
 
 <p align="center"><img src="docs/screenshots/install-guide.png" alt="Six install steps on the Aftershock landing page" width="90%"></p>
 

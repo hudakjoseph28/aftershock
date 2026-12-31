@@ -2,6 +2,7 @@ import { jsonResult, readJson } from "@/lib/engine/http";
 import { resolveAddress } from "@/lib/live-token/resolve-api";
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {

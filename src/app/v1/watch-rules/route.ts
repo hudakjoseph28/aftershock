@@ -9,6 +9,7 @@ import {
 } from "@/lib/watch-rules/index";
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 function jsonResult<T>(body: DrydockResult<T>) {

@@ -14,6 +14,8 @@ import {
   type Rehearsal,
 } from "@/lib/rehearsal";
 
+export const maxDuration = 120;
+
 function jsonResult<T>(body: DrydockResult<T>) {
   return Response.json(body, { status: body.ok ? 200 : 400 });
 }

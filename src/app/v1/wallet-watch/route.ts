@@ -7,6 +7,7 @@ import {
 } from "@/lib/wallet-watch";
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 function walletsFromQuery(url: URL): string[] {

@@ -6,6 +6,7 @@ import {
 } from "@/lib/wallet-confidence";
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 function requestFromUrl(url: URL): WalletConfidenceRequest {

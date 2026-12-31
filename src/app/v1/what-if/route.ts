@@ -11,6 +11,7 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 function json(request: Request, body: unknown, status: number): Response {

@@ -9,6 +9,8 @@ import { generateBackgroundTape } from "@/lib/launch-plan/generator";
 import type { FlowShape } from "@/lib/launch-plan/types";
 import type { Fill } from "@/lib/drydock/contract";
 
+export const maxDuration = 120;
+
 // Replay the same opening as /launch-plan, then append each selected episode
 // to one session so creator and crowd inventories carry through the whole run.
 export async function POST(request: Request) {

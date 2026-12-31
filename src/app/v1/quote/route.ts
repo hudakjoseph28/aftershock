@@ -3,6 +3,7 @@ import { jsonResult, readJson } from "@/lib/engine/http";
 import type { QuoteTradeRequest } from "@/lib/drydock/contract";
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
