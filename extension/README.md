@@ -6,7 +6,7 @@ Read-only Solana analysis and in-panel alerts. The extension has no wallet conne
 
 1. In the repository root, use Node 22.12+ and run `npm ci` if dependencies are missing. Start the local website and API with `npm run dev -- --hostname 127.0.0.1 --port 5321`.
 2. Go to `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select this **extension/** directory containing manifest.json. The extension itself requires no build.
-3. Pin Aftershock from the Chrome extensions menu. The toolbar popup sets the API base URL. The default is `http://127.0.0.1:5321`. For a different server, enter the trusted HTTP(S) base without /v1 and grant Chrome access to that host. The website for **Open full view** should be available at the same base. Only public addresses and analysis requests are sent, with credentials omitted.
+3. Pin Aftershock from the Chrome extensions menu. The extension uses the hosted API at `https://aftershock.apps.grok.bot` by default. Developers can point it at a local server with the hidden storage key `base` (`chrome.storage.local.set({ base: "http://127.0.0.1:5321" })` in the service worker console); there is no setting for this in the UI. Only public addresses and analysis requests are sent, with credentials omitted.
 4. Refresh already open terminal tabs once after installation or an extension reload. Subsequent in-app token changes are detected automatically.
 
 Supported Solana routes include Axiom /token/, /meme/ and /t/, Dexscreener /solana/, GMGN /sol/token/ (including referral prefixes), fomo /tokens/solana/ and /x/solana/, and pump.fun /coin/ (including subdomains). The API resolves the original path address including lowercase shares and pinned pairs. A redirect to a non-token page hides the panel.
@@ -22,8 +22,8 @@ Supported Solana routes include Axiom /token/, /meme/ and /t/, Dexscreener /sola
 
 ## Demo and verification
 
-Open [the simulated host](http://127.0.0.1:5321/overlay-demo) without installing the extension. It serves the same scripts and stylesheet, calls its own origin, and exposes a simulated chart API. Switch samples, timeframe, price/cap or quote unit, and toggle **Chart API** to test fallback. A custom mint or pair can be passed with `?token=`.
+Open [the simulated host](http://127.0.0.1:5321/overlay-demo) without installing the extension. It serves the same scripts and stylesheet, calls its own origin, and exposes a simulated chart API. Switch samples, timeframe, price/cap or quote unit, and A custom mint or pair can be passed with `?token=`.
 
-The **Demo fixture** badge identifies synthetic data for SAN (2hLvo…BAGS) and 6n4ev…GrHh only. A missing /v1/resolve (404) or network failure enables a complete isolated sample. It retries resolution every 15 seconds. Live responses, including errors and missing wallet evidence, never get filled with sample values. Fixture watches can be selected for the full-view link but alerts are paused. Other tokens need the v6 backend.
+The **Demo fixture** badge identifies synthetic sample data for GME (2hLvo…BAGS) and Max (6n4ev…GrHh) only, shown with a "Sample data" badge. A missing /v1/resolve (404) or network failure enables a complete isolated sample. It retries resolution every 15 seconds. Live responses, including errors and missing wallet evidence, never get filled with sample values. Fixture watches can be selected for the full-view link but alerts are paused. Other tokens need the v6 backend.
 
 Run `node --test tests/aftershock-extension.test.mjs` from the repository root for asset, routing, fallback, sample and chart checks.

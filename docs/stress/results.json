@@ -1,0 +1,1792 @@
+{
+  "base": "http://127.0.0.1:5321",
+  "repo": "/Users/josephhudak/Downloads/drydock-app",
+  "startedAt": "2026-12-31T18:14:02.962Z",
+  "wallMs": 768124,
+  "workers": 8,
+  "shards": {
+    "resolve-load": {
+      "checks": 28,
+      "passed": 26,
+      "failed": 2,
+      "rateLimited": 0,
+      "durationMs": 376305,
+      "stats": {
+        "requests": 32,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 4
+      },
+      "worker": 1,
+      "ms": 376357
+    },
+    "what-if": {
+      "checks": 33,
+      "passed": 32,
+      "failed": 1,
+      "rateLimited": 0,
+      "durationMs": 448607,
+      "stats": {
+        "requests": 40,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 0
+      },
+      "worker": 2,
+      "ms": 448659
+    },
+    "safe-size": {
+      "checks": 13,
+      "passed": 8,
+      "failed": 5,
+      "rateLimited": 0,
+      "durationMs": 312783,
+      "stats": {
+        "requests": 14,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 0
+      },
+      "worker": 3,
+      "ms": 312834
+    },
+    "confidence-analytics": {
+      "checks": 25,
+      "passed": 21,
+      "failed": 4,
+      "rateLimited": 0,
+      "durationMs": 768065,
+      "stats": {
+        "requests": 35,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 0
+      },
+      "worker": 4,
+      "ms": 768122
+    },
+    "sse-alerts": {
+      "checks": 10,
+      "passed": 10,
+      "failed": 0,
+      "rateLimited": 0,
+      "durationMs": 135694,
+      "stats": {
+        "requests": 16,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 0
+      },
+      "worker": 5,
+      "ms": 135734
+    },
+    "edge-cases": {
+      "checks": 37,
+      "passed": 37,
+      "failed": 0,
+      "rateLimited": 0,
+      "durationMs": 62037,
+      "stats": {
+        "requests": 37,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 0
+      },
+      "worker": 6,
+      "ms": 62095
+    },
+    "infra": {
+      "checks": 25,
+      "passed": 25,
+      "failed": 0,
+      "rateLimited": 0,
+      "durationMs": 104023,
+      "stats": {
+        "requests": 412,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 2
+      },
+      "worker": 7,
+      "ms": 104072
+    },
+    "extension-static": {
+      "checks": 15,
+      "passed": 15,
+      "failed": 0,
+      "rateLimited": 0,
+      "durationMs": 2397,
+      "stats": {
+        "requests": 9,
+        "rateLimited429": 0,
+        "retried429": 0,
+        "upstream429": 0
+      },
+      "worker": 8,
+      "ms": 2445
+    }
+  },
+  "results": [
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-6n4ev4",
+      "name": "resolve Max (PumpSwap, Token-2022)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=pumpswap method=aggregator",
+      "ms": 586
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-2hLvof",
+      "name": "resolve GME (Meteora DBC)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=meteora-dbc method=dbc",
+      "ms": 8431
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-J5HCtf",
+      "name": "resolve SAN (Meteora DAMM v2)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=meteora-damm-v2 method=damm-v2",
+      "ms": 16
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-8HzL8n",
+      "name": "resolve pump.fun curve (pre-bond, Token-2022)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=pumpfun-curve method=aggregator",
+      "ms": 13089
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-Bzc9NZ",
+      "name": "resolve Fartcoin Raydium pair",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=pair dex=raydium method=aggregator",
+      "ms": 287
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-9BB6NF",
+      "name": "resolve Fartcoin mint",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=raydium method=aggregator",
+      "ms": 4584
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-bzc9nz",
+      "name": "resolve Fartcoin pair lowercased",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=pair dex=raydium method=aggregator",
+      "ms": 6912
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-fRfKGC",
+      "name": "resolve DUPE (Meteora DAMM v1)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=meteora method=aggregator",
+      "ms": 110
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-AutUfm",
+      "name": "resolve Raydium LaunchLab (Token-2022)",
+      "category": "resolve-load",
+      "note": "resolve: HTTP 400 invalid-request This operation was aborted",
+      "status": "fail",
+      "ms": 2289
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-DezXAZ",
+      "name": "resolve BONK",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=orca method=aggregator",
+      "ms": 332
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-2b1kV6",
+      "name": "resolve PYUSD (Token-2022)",
+      "category": "resolve-load",
+      "note": "resolve: request failed (timeout)",
+      "status": "fail",
+      "ms": 60006
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-8SLZiS",
+      "name": "resolve Dust PumpSwap pair (~0 reserve)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=pair dex=pumpswap method=aggregator",
+      "ms": 20009
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-Cnvvfu",
+      "name": "resolve pump.fun curve #2",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "kind=mint dex=pumpfun method=aggregator",
+      "ms": 46059
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-6n4ev4",
+      "name": "live load Max (PumpSwap, Token-2022)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "Max candles=5 method=aggregator mcapUsd=3237471.37 6075ms",
+      "ms": 6076
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-2hLvof",
+      "name": "live load GME (Meteora DBC)",
+      "category": "resolve-load",
+      "note": "GME candles=0 method=dbc mcapUsd=2083.70 17618ms",
+      "status": "pass",
+      "attempts": 2,
+      "ms": 30274
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-J5HCtf",
+      "name": "live load SAN (Meteora DAMM v2)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "SAN candles=93 method=damm-v2 mcapUsd=123648.91 7699ms",
+      "ms": 7699
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-8HzL8n",
+      "name": "live load pump.fun curve (pre-bond, Token-2022)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "8HzL candles=0 method=aggregator mcapUsd=1749.22 25030ms",
+      "ms": 25030
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-Bzc9NZ",
+      "name": "live load Fartcoin Raydium pair",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "Fartcoin candles=0 method=aggregator mcapUsd=59736120.19 9639ms",
+      "ms": 9639
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-fRfKGC",
+      "name": "live load DUPE (Meteora DAMM v1)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "DUPE candles=0 method=aggregator mcapUsd=296906.90 9333ms",
+      "ms": 9333
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-AutUfm",
+      "name": "live load Raydium LaunchLab (Token-2022)",
+      "category": "resolve-load",
+      "note": "AutU candles=0 method=aggregator mcapUsd=null 11630ms",
+      "status": "pass",
+      "attempts": 4,
+      "ms": 83912
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-8SLZiS",
+      "name": "live load Dust PumpSwap pair (~0 reserve)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "P27 candles=0 method=aggregator mcapUsd=869993.51 11025ms",
+      "ms": 11025
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-2b1kV6",
+      "name": "live load PYUSD (Token-2022)",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "PYUSD candles=0 method=aggregator mcapUsd=683492379.75 25329ms",
+      "ms": 25329
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-DezXAZ",
+      "name": "live load BONK",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "Bonk candles=0 method=aggregator mcapUsd=167104419.34 1838ms",
+      "ms": 1838
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-resolve-get",
+      "name": "resolve via GET query",
+      "category": "resolve-load",
+      "status": "pass",
+      "ms": 35
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-live-get",
+      "name": "GET /v1/live/:address snapshot",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "720ms",
+      "ms": 720
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-pair-pins-pool",
+      "name": "pasted pair resolves to its mint and pins the pair",
+      "category": "resolve-load",
+      "status": "pass",
+      "ms": 11
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-lowercase",
+      "name": "lowercased pair resolves to canonical mint",
+      "category": "resolve-load",
+      "status": "pass",
+      "ms": 6
+    },
+    {
+      "shard": "resolve-load",
+      "id": "RL-load-intervals",
+      "name": "load with 60s candle interval",
+      "category": "resolve-load",
+      "status": "pass",
+      "note": "interval=60 candles=0",
+      "ms": 2657
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-6n4ev4-top5-instant",
+      "name": "what-if top5-instant on Max (PumpSwap, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9734bps sellers=5 excluded=1 candles=8 method=aggregator 4886ms",
+      "ms": 4886
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-6n4ev4-top10-instant",
+      "name": "what-if top10-instant on Max (PumpSwap, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9890bps sellers=10 excluded=1 candles=8 method=aggregator 1627ms",
+      "ms": 1627
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-6n4ev4-supply-5pct",
+      "name": "what-if supply-5pct on Max (PumpSwap, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-8868bps sellers=1 excluded=0 candles=8 method=aggregator 1272ms",
+      "ms": 1272
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-6n4ev4-top5-twap",
+      "name": "what-if top5-twap on Max (PumpSwap, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9730bps sellers=5 excluded=1 candles=8 method=aggregator 2572ms",
+      "ms": 2572
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-6n4ev4-top5-partial",
+      "name": "what-if top5-partial on Max (PumpSwap, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9216bps sellers=5 excluded=1 candles=8 method=aggregator 3561ms",
+      "ms": 3561
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-6n4ev4-wallet",
+      "name": "what-if single top holder on Max (PumpSwap, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "wallet=AvGiSd move=-8155bps",
+      "ms": 26352
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-2hLvof-top5-instant",
+      "name": "what-if top5-instant on GME (Meteora DBC)",
+      "category": "what-if",
+      "note": "top5-instant: HTTP 400 holders-unavailable Holder lookup ran out of time. Try again in a moment.",
+      "status": "fail",
+      "ms": 27397
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-2hLvof-top10-instant",
+      "name": "what-if top10-instant on GME (Meteora DBC)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-2025bps sellers=10 excluded=3 candles=8 method=constant-product 10171ms",
+      "ms": 10171
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-2hLvof-supply-5pct",
+      "name": "what-if supply-5pct on GME (Meteora DBC)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-1038bps sellers=1 excluded=0 candles=8 method=constant-product 12352ms",
+      "ms": 12352
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-2hLvof-top5-twap",
+      "name": "what-if top5-twap on GME (Meteora DBC)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-1887bps sellers=5 excluded=3 candles=8 method=dbc 26663ms",
+      "ms": 26664
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-2hLvof-top5-partial",
+      "name": "what-if top5-partial on GME (Meteora DBC)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-1018bps sellers=5 excluded=3 candles=8 method=constant-product 32749ms",
+      "ms": 32749
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-2hLvof-wallet",
+      "name": "what-if single top holder on GME (Meteora DBC)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "wallet=ESkvUv move=-818bps",
+      "ms": 80852
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-J5HCtf-top5-instant",
+      "name": "what-if top5-instant on SAN (Meteora DAMM v2)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9289bps sellers=5 excluded=1 candles=8 method=aggregator 10387ms",
+      "ms": 10387
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-J5HCtf-top10-instant",
+      "name": "what-if top10-instant on SAN (Meteora DAMM v2)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9648bps sellers=10 excluded=1 candles=8 method=aggregator 10192ms",
+      "ms": 10192
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-J5HCtf-supply-5pct",
+      "name": "what-if supply-5pct on SAN (Meteora DAMM v2)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-6088bps sellers=1 excluded=0 candles=8 method=aggregator 6274ms",
+      "ms": 6274
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-J5HCtf-top5-twap",
+      "name": "what-if top5-twap on SAN (Meteora DAMM v2)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9287bps sellers=5 excluded=1 candles=8 method=damm-v2 30020ms",
+      "ms": 30021
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-J5HCtf-top5-partial",
+      "name": "what-if top5-partial on SAN (Meteora DAMM v2)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-8227bps sellers=5 excluded=1 candles=8 method=aggregator 28654ms",
+      "ms": 28654
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-J5HCtf-wallet",
+      "name": "what-if single top holder on SAN (Meteora DAMM v2)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "wallet=BMB5N5 move=-6613bps",
+      "ms": 34084
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-8HzL8n-top5-instant",
+      "name": "what-if top5-instant on pump.fun curve (pre-bond, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-265bps sellers=5 excluded=1 candles=8 method=aggregator 12064ms",
+      "ms": 12065
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-8HzL8n-top10-instant",
+      "name": "what-if top10-instant on pump.fun curve (pre-bond, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-339bps sellers=10 excluded=1 candles=8 method=constant-product 2522ms",
+      "ms": 2522
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-8HzL8n-supply-5pct",
+      "name": "what-if supply-5pct on pump.fun curve (pre-bond, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-888bps sellers=1 excluded=0 candles=8 method=constant-product 4327ms",
+      "ms": 4327
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-8HzL8n-top5-twap",
+      "name": "what-if top5-twap on pump.fun curve (pre-bond, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-276bps sellers=5 excluded=1 candles=8 method=constant-product 1669ms",
+      "ms": 1669
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-8HzL8n-top5-partial",
+      "name": "what-if top5-partial on pump.fun curve (pre-bond, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-140bps sellers=5 excluded=1 candles=8 method=constant-product 375ms",
+      "ms": 375
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-8HzL8n-wallet",
+      "name": "what-if single top holder on pump.fun curve (pre-bond, Token-2022)",
+      "category": "what-if",
+      "status": "pass",
+      "note": "wallet=CZH58u move=-147bps",
+      "ms": 25234
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-Bzc9NZ-top5-instant",
+      "name": "what-if top5-instant on Fartcoin Raydium pair",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9815bps sellers=5 excluded=2 candles=8 method=aggregator 2630ms",
+      "ms": 2630
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-Bzc9NZ-top10-instant",
+      "name": "what-if top10-instant on Fartcoin Raydium pair",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9917bps sellers=10 excluded=2 candles=8 method=aggregator 430ms",
+      "ms": 430
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-Bzc9NZ-supply-5pct",
+      "name": "what-if supply-5pct on Fartcoin Raydium pair",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-8533bps sellers=1 excluded=0 candles=8 method=aggregator 143ms",
+      "ms": 143
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-Bzc9NZ-top5-twap",
+      "name": "what-if top5-twap on Fartcoin Raydium pair",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9815bps sellers=5 excluded=2 candles=8 method=aggregator 579ms",
+      "ms": 579
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-Bzc9NZ-top5-partial",
+      "name": "what-if top5-partial on Fartcoin Raydium pair",
+      "category": "what-if",
+      "status": "pass",
+      "note": "move=-9427bps sellers=5 excluded=2 candles=8 method=aggregator 4649ms",
+      "ms": 4649
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-Bzc9NZ-wallet",
+      "name": "what-if single top holder on Fartcoin Raydium pair",
+      "category": "what-if",
+      "status": "pass",
+      "note": "wallet=CLNEVw move=-8504bps",
+      "ms": 28154
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-candle-paths",
+      "name": "what-if returns instant/twap/partial candle paths",
+      "category": "what-if",
+      "status": "pass",
+      "note": "instant=8 twap=8 partial=8",
+      "ms": 6994
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-twap-organic",
+      "name": "TWAP with organic buy absorption",
+      "category": "what-if",
+      "status": "pass",
+      "note": "chunks=6 organic=unknown",
+      "ms": 8587
+    },
+    {
+      "shard": "what-if",
+      "id": "WI-dust-pair",
+      "name": "what-if supply 5% on dust pair degrades cleanly",
+      "category": "what-if",
+      "status": "pass",
+      "note": "ok move=0bps",
+      "ms": 173
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-6n4ev4",
+      "name": "safe size Max (PumpSwap, Token-2022)",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "maxBuySol=69.193 cap=500bps limiting=now curve=12 3233ms",
+      "ms": 3234
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-2hLvof",
+      "name": "safe size GME (Meteora DBC)",
+      "category": "safe-size",
+      "note": "safe-size: HTTP 400 holders-unavailable Safe-size top-5 path needs a holder snapshot.",
+      "status": "fail",
+      "ms": 21742
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-J5HCtf",
+      "name": "safe size SAN (Meteora DAMM v2)",
+      "category": "safe-size",
+      "note": "safe-size: HTTP 400 holders-unavailable Safe-size top-5 path needs a holder snapshot.",
+      "status": "fail",
+      "ms": 8062
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-8HzL8n",
+      "name": "safe size pump.fun curve (pre-bond, Token-2022)",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "maxBuySol=1.324 cap=500bps limiting=now curve=12 23944ms",
+      "ms": 23944
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-Bzc9NZ",
+      "name": "safe size Fartcoin Raydium pair",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "maxBuySol=1569.158 cap=500bps limiting=now curve=12 11603ms",
+      "ms": 11603
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-9BB6NF",
+      "name": "safe size Fartcoin mint",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "maxBuySol=1569.158 cap=500bps limiting=now curve=12 6053ms",
+      "ms": 6054
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-fRfKGC",
+      "name": "safe size DUPE (Meteora DAMM v1)",
+      "category": "safe-size",
+      "note": "safe-size: HTTP 400 holders-unavailable Safe-size top-5 path needs a holder snapshot.",
+      "status": "fail",
+      "ms": 15563
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-AutUfm",
+      "name": "safe size Raydium LaunchLab (Token-2022)",
+      "category": "safe-size",
+      "note": "safe-size: HTTP 400 unknown-address Address is not a Solana mint or pool.",
+      "status": "fail",
+      "ms": 24572
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-DezXAZ",
+      "name": "safe size BONK",
+      "category": "safe-size",
+      "note": "safe-size: HTTP 400 unknown-address Address is not a Solana mint or pool.",
+      "status": "fail",
+      "ms": 38534
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-cap-100",
+      "name": "safe size with 100 bps exit cap on Max",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "maxBuySol=10.541",
+      "ms": 34984
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-cap-1000",
+      "name": "safe size with 1000 bps exit cap on Max",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "maxBuySol=149.839",
+      "ms": 32982
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-monotonic-cap",
+      "name": "larger exit cap never gives a smaller safe size (Max)",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "100bps=10.541 SOL, 1000bps=149.839 SOL",
+      "ms": 62800
+    },
+    {
+      "shard": "safe-size",
+      "id": "SS-dust",
+      "name": "safe size on dust pair degrades cleanly",
+      "category": "safe-size",
+      "status": "pass",
+      "note": "clean error unknown-address",
+      "ms": 28706
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-6n4ev4",
+      "name": "enrich holders + exclusions + sell likelihood on Max (PumpSwap, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "holders=19 excluded=1 [pool-vault] likelihoods=,,,, 12587ms",
+      "ms": 12588
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-get-6n4ev4",
+      "name": "GET enrich on Max (PumpSwap, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "ms": 13809
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-confidence-6n4ev4",
+      "name": "wallet confidence on Max (PumpSwap, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "scores=null,null,null 31415ms",
+      "ms": 44630
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-wallet-analytics-6n4ev4",
+      "name": "wallet analytics + SOL flow on Max (PumpSwap, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "wallets=2 trades=0 solFlowHops=0 helius=false 5168ms",
+      "ms": 5168
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-2hLvof",
+      "name": "enrich holders + exclusions + sell likelihood on GME (Meteora DBC)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "holders=17 excluded=3 [curve-vault,program-owned,damm-vault] likelihoods=0,4,3,2,0 12033ms",
+      "ms": 12033
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-get-2hLvof",
+      "name": "GET enrich on GME (Meteora DBC)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "ms": 12034
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-confidence-2hLvof",
+      "name": "wallet confidence on GME (Meteora DBC)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "scores=null,null,null 12039ms",
+      "ms": 24089
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-wallet-analytics-2hLvof",
+      "name": "wallet analytics + SOL flow on GME (Meteora DBC)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "wallets=2 trades=0 solFlowHops=0 helius=false 4032ms",
+      "ms": 4033
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-J5HCtf",
+      "name": "enrich holders + exclusions + sell likelihood on SAN (Meteora DAMM v2)",
+      "category": "confidence-analytics",
+      "note": "no holders: Holder lookup ran out of time. Try again in a moment.",
+      "status": "fail",
+      "ms": 54919
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-get-J5HCtf",
+      "name": "GET enrich on SAN (Meteora DAMM v2)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "ms": 12045
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-confidence-J5HCtf",
+      "name": "wallet confidence on SAN (Meteora DAMM v2)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "scores=null,null,null,null,null,null,null,null,null,null 12055ms",
+      "ms": 54150
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-wallet-analytics-J5HCtf",
+      "name": "wallet analytics + SOL flow on SAN (Meteora DAMM v2)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "wallets=10 trades=0 solFlowHops=0 helius=false 12034ms",
+      "ms": 12034
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-8HzL8n",
+      "name": "enrich holders + exclusions + sell likelihood on pump.fun curve (pre-bond, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "holders=15 excluded=2 [pumpfun-bonding-curve,program-owned] likelihoods=,,,, 16655ms",
+      "ms": 41669
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-get-8HzL8n",
+      "name": "GET enrich on pump.fun curve (pre-bond, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "ms": 22966
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-confidence-8HzL8n",
+      "name": "wallet confidence on pump.fun curve (pre-bond, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "scores=null,100,100 12028ms",
+      "ms": 20087
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-wallet-analytics-8HzL8n",
+      "name": "wallet analytics + SOL flow on pump.fun curve (pre-bond, Token-2022)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "wallets=2 trades=1 solFlowHops=0 helius=false 7036ms",
+      "ms": 7036
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-Bzc9NZ",
+      "name": "enrich holders + exclusions + sell likelihood on Fartcoin Raydium pair",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "holders=18 excluded=2 [lp-vault,program-owned] likelihoods=5,4,4,4,3 11115ms",
+      "ms": 11115
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-enrich-get-Bzc9NZ",
+      "name": "GET enrich on Fartcoin Raydium pair",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "ms": 12014
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-confidence-Bzc9NZ",
+      "name": "wallet confidence on Fartcoin Raydium pair",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "scores=89,null,null 4339ms",
+      "ms": 16373
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-wallet-analytics-Bzc9NZ",
+      "name": "wallet analytics + SOL flow on Fartcoin Raydium pair",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "wallets=2 trades=0 solFlowHops=0 helius=false 6010ms",
+      "ms": 6010
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-token-analytics-6n4ev4",
+      "name": "token analytics on Max (PumpSwap, Token-2022)",
+      "category": "confidence-analytics",
+      "note": "token-analytics: request failed (timeout)",
+      "status": "fail",
+      "ms": 120005
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-token-analytics-2hLvof",
+      "name": "token analytics on GME (Meteora DBC)",
+      "category": "confidence-analytics",
+      "note": "token-analytics: request failed (timeout)",
+      "status": "fail",
+      "ms": 120002
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-token-analytics-9BB6NF",
+      "name": "token analytics on Fartcoin mint",
+      "category": "confidence-analytics",
+      "note": "token-analytics: request failed (timeout)",
+      "status": "fail",
+      "ms": 120006
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-confidence-get",
+      "name": "wallet confidence via GET",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "ms": 9082
+    },
+    {
+      "shard": "confidence-analytics",
+      "id": "CA-watch-rules",
+      "name": "watch-rules accepts an alert rule (alerts only)",
+      "category": "confidence-analytics",
+      "status": "pass",
+      "note": "clean error invalid-request: A watch rule needs a condition.",
+      "ms": 162
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-connect",
+      "name": "sell alert SSE connects and sends ready",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "first event 38ms, events=ready",
+      "ms": 12642
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-heartbeat-or-sell",
+      "name": "sell alert SSE stays open for heartbeat/sell events",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "heartbeat after ready",
+      "ms": 61636
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-resume",
+      "name": "sell alert SSE accepts Last-Event-ID resume",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "resumed from v1:1798740917:ready",
+      "ms": 34
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-poll-6n4ev4",
+      "name": "sell alert polling fallback on Max (PumpSwap, Token-2022)",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "sells=0 target=5000ms 10259ms",
+      "ms": 10259
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-poll-8HzL8n",
+      "name": "sell alert polling fallback on pump.fun curve (pre-bond, Token-2022)",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "sells=0 target=5000ms 10017ms",
+      "ms": 22031
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-poll-2hLvof",
+      "name": "sell alert polling fallback on GME (Meteora DBC)",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "sells=0 target=5000ms 6939ms",
+      "ms": 18978
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-poll-post",
+      "name": "sell alert polling via POST",
+      "category": "sse-alerts",
+      "status": "pass",
+      "ms": 7715
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-live-subscribe",
+      "name": "live snapshot SSE /v1/live/:address/subscribe",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "1 events, first 2214ms",
+      "ms": 2215
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-sells-bad-mint",
+      "name": "sell alert SSE with bad mint returns error envelope",
+      "category": "sse-alerts",
+      "status": "pass",
+      "ms": 41
+    },
+    {
+      "shard": "sse-alerts",
+      "id": "SSE-wallet-watch",
+      "name": "wallet-watch tape on Max",
+      "category": "sse-alerts",
+      "status": "pass",
+      "note": "clean error invalid-request",
+      "ms": 142
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-empty",
+      "name": "resolve rejects/handles bad address (empty)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 775
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-garbage",
+      "name": "resolve rejects/handles bad address (garbage)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 388
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-short",
+      "name": "resolve rejects/handles bad address (short)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 101
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-non-base58",
+      "name": "resolve rejects/handles bad address (non-base58)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 1722
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-too-long",
+      "name": "resolve rejects/handles bad address (too-long)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 1610
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-html",
+      "name": "resolve rejects/handles bad address (html)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 10
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-valid-but-unknown",
+      "name": "resolve rejects/handles bad address (valid-but-unknown)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 unknown-address",
+      "ms": 3205
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-load-empty",
+      "name": "load rejects bad address (empty)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 819
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-load-garbage",
+      "name": "load rejects bad address (garbage)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 280
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-load-short",
+      "name": "load rejects bad address (short)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 9
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-load-non-base58",
+      "name": "load rejects bad address (non-base58)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 3498
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-load-too-long",
+      "name": "load rejects bad address (too-long)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 2300
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-resolve-nobody",
+      "name": "resolve POST without JSON body",
+      "category": "edge-cases",
+      "status": "pass",
+      "ms": 453
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-load-nobody",
+      "name": "load POST without address",
+      "category": "edge-cases",
+      "status": "pass",
+      "ms": 656
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-wallet-as-mint",
+      "name": "a wallet address (not a mint) is handled without 5xx",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "clean error unknown-address",
+      "ms": 9553
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-sol-mint",
+      "name": "wrapped SOL mint is handled without 5xx",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "ok",
+      "ms": 25275
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-nobody",
+      "name": "what-if rejects bad input (nobody)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 8720
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-bad-address",
+      "name": "what-if rejects bad input (bad-address)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 152
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-share-0",
+      "name": "what-if rejects bad input (share-0)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 13
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-share-10001",
+      "name": "what-if rejects bad input (share-10001)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 9
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-share-float",
+      "name": "what-if rejects bad input (share-float)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 8
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-share-string",
+      "name": "what-if rejects bad input (share-string)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 18
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-bad-preset",
+      "name": "what-if rejects bad input (bad-preset)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 9
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-bad-mode",
+      "name": "what-if rejects bad input (bad-mode)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 9
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-bad-wallet",
+      "name": "what-if rejects bad input (bad-wallet)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 31
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-missing-share",
+      "name": "what-if rejects bad input (missing-share)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 14
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-whatif-negative-duration",
+      "name": "what-if rejects bad input (negative-duration)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 28
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-safesize-bad-address",
+      "name": "safe size rejects bad input (bad-address)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 27
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-safesize-cap-0",
+      "name": "safe size rejects bad input (cap-0)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 29
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-safesize-cap-negative",
+      "name": "safe size rejects bad input (cap-negative)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 19
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-safesize-cap-huge",
+      "name": "safe size rejects bad input (cap-huge)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 20
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-safesize-nobody",
+      "name": "safe size rejects bad input (nobody)",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 400 invalid-request",
+      "ms": 10
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-confidence-bad-wallet",
+      "name": "confidence rejects bad wallet",
+      "category": "edge-cases",
+      "status": "pass",
+      "ms": 9
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-analytics-bad-mint",
+      "name": "wallet analytics rejects bad mint",
+      "category": "edge-cases",
+      "status": "pass",
+      "ms": 727
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-token-analytics-bad-mint",
+      "name": "token analytics rejects bad mint",
+      "category": "edge-cases",
+      "status": "pass",
+      "ms": 155
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-unknown-route",
+      "name": "unknown /v1 route returns 404, not 5xx",
+      "category": "edge-cases",
+      "status": "pass",
+      "ms": 1109
+    },
+    {
+      "shard": "edge-cases",
+      "id": "ED-method-not-allowed",
+      "name": "GET on POST-only /v1/what-if does not 5xx",
+      "category": "edge-cases",
+      "status": "pass",
+      "note": "HTTP 405",
+      "ms": 264
+    },
+    {
+      "shard": "infra",
+      "id": "IN-health",
+      "name": "GET /v1/health",
+      "category": "infra",
+      "status": "pass",
+      "note": "contract 1.2.0 471ms",
+      "ms": 471
+    },
+    {
+      "shard": "infra",
+      "id": "IN-engine",
+      "name": "GET /v1/engine capability flags",
+      "category": "infra",
+      "status": "pass",
+      "note": "{\"anySolanaMintOrPair\":true,\"heliusConfigured\":false,\"corsChromeExtension\":true,\"corsHostedSite\":true,\"whatIfModes\":[\"instant\",\"twap\",\"partial\"],\"nonSellerExclusions\":true,\"sellLikelihood\":true,\"safeSize\":true,\"sellAlertStream\":true,\"health\":true,\"rateLimit\":true,\"configEnvOnly\":true}",
+      "ms": 862
+    },
+    {
+      "shard": "infra",
+      "id": "IN-health-latency",
+      "name": "health responds quickly (p50 of 10 < 1s)",
+      "category": "infra",
+      "status": "pass",
+      "note": "p50=7ms max=618ms",
+      "ms": 984
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-resolve",
+      "name": "CORS preflight from Chrome extension origin on /v1/resolve",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 4
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-live-load",
+      "name": "CORS preflight from Chrome extension origin on /v1/live/load",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 3
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-live-enrich",
+      "name": "CORS preflight from Chrome extension origin on /v1/live/enrich",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 6
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-what-if",
+      "name": "CORS preflight from Chrome extension origin on /v1/what-if",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 3
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-safe-size",
+      "name": "CORS preflight from Chrome extension origin on /v1/safe-size",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 4
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-wallet-confidence",
+      "name": "CORS preflight from Chrome extension origin on /v1/wallet-confidence",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 3
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-wallet-analytics",
+      "name": "CORS preflight from Chrome extension origin on /v1/wallet-analytics",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 3
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-token-analytics",
+      "name": "CORS preflight from Chrome extension origin on /v1/token-analytics",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 5
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-wallet-watch-sells",
+      "name": "CORS preflight from Chrome extension origin on /v1/wallet-watch/sells",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 3
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-wallet-watch-sells-subscribe",
+      "name": "CORS preflight from Chrome extension origin on /v1/wallet-watch/sells/subscribe",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 3
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-health",
+      "name": "CORS preflight from Chrome extension origin on /v1/health",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 4
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-preflight-engine",
+      "name": "CORS preflight from Chrome extension origin on /v1/engine",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204",
+      "ms": 3
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-actual-ext",
+      "name": "actual POST from extension origin carries ACAO",
+      "category": "infra",
+      "status": "pass",
+      "ms": 5008
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-localhost",
+      "name": "localhost web origin allowed",
+      "category": "infra",
+      "status": "pass",
+      "ms": 6
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-disallowed",
+      "name": "unknown web origin is not granted ACAO",
+      "category": "infra",
+      "status": "pass",
+      "note": "HTTP 204 ACAO=null",
+      "ms": 4
+    },
+    {
+      "shard": "infra",
+      "id": "IN-cors-last-event-id",
+      "name": "preflight allows Last-Event-ID header",
+      "category": "infra",
+      "status": "pass",
+      "ms": 9
+    },
+    {
+      "shard": "infra",
+      "id": "IN-burst-health-100",
+      "name": "burst: 100 simultaneous /v1/health",
+      "category": "infra",
+      "status": "pass",
+      "note": "100/100 ok, wall 557ms, p50=356ms p95=543ms max=544ms",
+      "ms": 557
+    },
+    {
+      "shard": "infra",
+      "id": "IN-burst-resolve-40",
+      "name": "burst: 40 simultaneous resolve across coins",
+      "category": "infra",
+      "note": "40/40 ok, 0 x 429, wall 31548ms, p50=17066ms p95=31417ms max=31529ms",
+      "status": "pass",
+      "attempts": 3,
+      "ms": 65882
+    },
+    {
+      "shard": "infra",
+      "id": "IN-burst-mixed-30",
+      "name": "burst: 30 simultaneous mixed what-if / load / safe-size",
+      "category": "infra",
+      "status": "pass",
+      "note": "26 ok, 4 clean 4xx, 0 x 429, wall 13663ms, p50=7130ms p95=10485ms max=13662ms",
+      "ms": 13665
+    },
+    {
+      "shard": "infra",
+      "id": "IN-burst-sse-10",
+      "name": "burst: 10 simultaneous sell-alert SSE connections",
+      "category": "infra",
+      "status": "pass",
+      "note": "10/10 ready, wall 88ms",
+      "ms": 12112
+    },
+    {
+      "shard": "infra",
+      "id": "IN-rate-limit",
+      "name": "rate limit returns 429 + Retry-After after the window max",
+      "category": "infra",
+      "status": "pass",
+      "note": "429 on request #121, Retry-After=57s; health exempt",
+      "ms": 4216
+    },
+    {
+      "shard": "infra",
+      "id": "IN-no-store",
+      "name": "/v1 responses are Cache-Control: no-store",
+      "category": "infra",
+      "status": "pass",
+      "ms": 199
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-manifest",
+      "name": "extension manifest is MV3 and references existing files",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "Aftershock v6.0.0; files=bridge.js,client.js,fixtures.js,content.js,worker.js,options.html",
+      "ms": 1
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-matches",
+      "name": "extension matches terminals (Axiom, GMGN, Dexscreener, fomo, pump.fun)",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "*://*.axiom.trade/* *://*.fomo.family/* *://*.dexscreener.com/* *://*.gmgn.ai/* https://pump.fun/* https://*.pump.fun/*",
+      "ms": 3
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-no-wallet-perms",
+      "name": "extension asks for no wallet/tabs/scripting permissions",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "permissions=storage",
+      "ms": 0
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-syntax",
+      "name": "extension scripts parse",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "6 scripts parse",
+      "ms": 3
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-readonly-source",
+      "name": "extension has no signing or sendTransaction path",
+      "category": "extension-static",
+      "status": "pass",
+      "ms": 0
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-page-root",
+      "name": "page / renders",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "773ms",
+      "ms": 775
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-page--panel",
+      "name": "page /panel renders",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "384ms",
+      "ms": 384
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-page--panel-token-6n4ev4EuFt4E782kJm4kg4D1ENVJmPCzwSA9WiqaGrHh",
+      "name": "page /panel?token=6n4ev4EuFt4E782kJm4kg4D1ENVJmPCzwSA9WiqaGrHh renders",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "101ms",
+      "ms": 101
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-page--overlay-demo",
+      "name": "page /overlay-demo renders",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "679ms",
+      "ms": 680
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-page--overlay-demo-token-8HzL8naU9BFzFxmHfZ9o3oQH8d82pT9hKpHuNqYKpump",
+      "name": "page /overlay-demo?token=8HzL8naU9BFzFxmHfZ9o3oQH8d82pT9hKpHuNqYKpump renders",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "87ms",
+      "ms": 87
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-asset-content.js",
+      "name": "overlay-demo serves extension asset content.js",
+      "category": "extension-static",
+      "status": "pass",
+      "ms": 342
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-asset-panel.css",
+      "name": "overlay-demo serves extension asset panel.css",
+      "category": "extension-static",
+      "status": "pass",
+      "ms": 7
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-asset-client.js",
+      "name": "overlay-demo serves extension asset client.js",
+      "category": "extension-static",
+      "status": "pass",
+      "ms": 5
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-asset-bridge.js",
+      "name": "overlay-demo serves extension asset bridge.js",
+      "category": "extension-static",
+      "status": "pass",
+      "ms": 6
+    },
+    {
+      "shard": "extension-static",
+      "id": "EX-api-doc",
+      "name": "repo has README and package scripts",
+      "category": "extension-static",
+      "status": "pass",
+      "note": "scripts=dev,build,start,lint,typecheck,test,stress,build:extension",
+      "ms": 0
+    }
+  ],
+  "summary": {
+    "total": 186,
+    "passed": 174,
+    "failed": 12,
+    "rateLimited": 0,
+    "requests": 595,
+    "rateLimited429": 0,
+    "retried429": 0,
+    "upstream429": 6
+  }
+}
