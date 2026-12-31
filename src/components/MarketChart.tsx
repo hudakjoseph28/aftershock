@@ -115,7 +115,9 @@ export function MarketChart({
     const last = bars[bars.length - 1];
     const markers = (trades ?? [])
       .flatMap((t) => {
-        const bar = bars.find((b) => t.unix >= b.t && t.unix < b.t + interval);
+        const bar = bars.find(
+          (b) => t.timestampUnix >= b.t && t.timestampUnix < b.t + interval,
+        );
         const buy = t.side === "buy";
         return bar
           ? [

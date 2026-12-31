@@ -8,18 +8,17 @@ import { percent } from "@/lib/analysis";
 import { MarketChart } from "./MarketChart";
 const labels = {
   snipers: "Snipers",
-  trim: "Early sellers / clippers",
-  bond: "Bond dip",
-  slices: "Time-sliced sells",
-  wave: "Buy wave",
+  clippers: "Early sellers / clippers",
+  bondDip: "Bond dip",
+  timeSlicedSells: "Time-sliced sells",
+  buyWave: "Buy wave",
 };
-const descriptions = {
-  snipers: "Fast buyers made seven purchases",
-  trim: "Early buyers sold half their bags",
-  bond: "Holders sold into the bonded pool",
-  slices:
-    "The creator sold 10% of the remaining bag every 15 seconds for five sales",
-  wave: "A wave of crowd trades arrived",
+const prefix = {
+  snipers: "sniper-",
+  clippers: "clipper-sell-",
+  bondDip: "dip-",
+  timeSlicedSells: "scenario-time-slice-sell",
+  buyWave: "wave-",
 };
 type Key = keyof typeof labels;
 export function Builder({ initial = "10" }: { initial?: string }) {
@@ -58,70 +57,53 @@ export function Builder({ initial = "10" }: { initial?: string }) {
     fail("");
     play(false);
     try {
-      let next: Fill[];
-      if (!key) {
-        const result = await getDrydockEngine().listPresets();
-        const launch =
-          result.ok &&
-          result.value.presets.find((p) => p.id === "bags-default")?.config;
-        if (!launch) throw Error("Could not load the launch curve.");
-        const response = await fetch("/v1/launch-plan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            launch,
-            flow: { shape: "early-wallets-trim", seed: 42 },
-            plan: {
-              name: "Opening",
-              summary: "Creator buy",
-              rungs: [
-                {
-                  id: "creator",
-                  label: "Creator",
-                  side: "buy",
-                  size: { kind: "quote", amount: buy },
-                  trigger: { type: "launch" },
-                },
-              ],
-            },
-          }),
-        });
-        const body = await response.json();
-        if (!body.ok) throw Error(body.error.message);
-        const r: LaunchPlanResult = body.value.result;
-        if (r.fills[0]?.actor !== "creator" || r.fills.length < 6)
-          throw Error(
-            "This creator buy could not fill. Try a different amount.",
-          );
-        total(+launch.totalSupply);
-        next = r.fills.slice(0, 6);
-        say("The creator bought first, followed by five crowd buys.");
-      } else {
-        const sequence = [...conditions, key];
-        const response = await fetch("/v1/conditions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ buy, conditions: sequence }),
-        });
-        const body = await response.json();
-        if (!response.ok) throw Error(body.error);
-        next = body.fills;
-        const delta =
-          (+next[next.length - 1].priceAfter /
-            +fills[fills.length - 1].priceAfter -
+      const sequence = key ? [...conditions, key] : [];
+      const result = await getDrydockEngine().listPresets();
+      const launch =
+        result.ok &&
+        result.value.presets.find((p) => p.id === "bags-default")?.config;
+      if (!launch) throw Error("Could not load the launch curve.");
+      const scenario = {
+        creatorInitialBuy: buy,
+        ...Object.fromEntries(sequence.map((k) => [k, true])),
+      };
+      const response = await fetch("/v1/launch-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          launch,
+          scenario,
+          flow: { shape: "healthy-buy-wave", seed: 42 },
+        }),
+      });
+      const body = await response.json();
+      if (!body.ok) throw Error(body.error.message);
+      const r: LaunchPlanResult = body.value.result;
+      if (r.fills[0]?.actor !== "creator" || r.fills.length < 6)
+        throw Error("This creator buy could not fill. Try a different amount.");
+      total(+launch.totalSupply);
+      const next = key ? r.fills : r.fills.slice(0, 6);
+      if (key) {
+        const matches = next.filter((f) => f.stepId.startsWith(prefix[key]));
+        const end = +next[next.length - 1].priceAfter * +launch.totalSupply;
+        const change =
+          (end / (+fills[fills.length - 1].priceAfter * +launch.totalSupply) -
             1) *
           100;
         say(
-          descriptions[key] +
-            ". Market cap " +
-            (delta >= 0 ? "rose " : "fell ") +
-            percent(Math.abs(delta)) +
-            " to " +
-            compact(+next[next.length - 1].priceAfter * supply) +
-            " SOL.",
+          labels[key] +
+            " · " +
+            matches.length +
+            (key === "snipers" || key === "buyWave" ? " buys" : " sales") +
+            " filled. The full rehearsal ended at " +
+            compact(end) +
+            " SOL" +
+            (conditions.length
+              ? " (" + percent(change) + " versus the prior run)."
+              : "."),
         );
-        add(sequence);
-      }
+      } else say("The creator bought first, followed by five crowd buys.");
+      add(sequence);
       update(next);
       seek(next.length);
     } catch (e) {
@@ -175,7 +157,9 @@ export function Builder({ initial = "10" }: { initial?: string }) {
       </form>
     );
   const first = fills[0],
-    buyer = fills[1];
+    buyer = fills.find(
+      (f) => f.actorGroupId.startsWith("background-") && f.side === "buy",
+    );
   return (
     <section className="launch">
       <div className="between">
@@ -197,10 +181,20 @@ export function Builder({ initial = "10" }: { initial?: string }) {
       <p>
         Opening cap after your buy was{" "}
         <b>{compact(+first.priceAfter * supply)} SOL</b>. You held{" "}
-        <b>{percent((+first.amountOut / supply) * 100)}</b> of supply. The first
-        ordinary buyer paid{" "}
-        <b>{(+buyer.amountIn / +buyer.amountOut).toPrecision(4)} SOL</b> per
-        token.
+        <b>{percent((+first.amountOut / supply) * 100)}</b> of supply.{" "}
+        {buyer && (
+          <>
+            The first ordinary buyer paid{" "}
+            <b>
+              {(+buyer.amountIn / +buyer.amountOut).toLocaleString("en-US", {
+                maximumSignificantDigits: 5,
+                useGrouping: false,
+              })}{" "}
+              SOL
+            </b>{" "}
+            per token.
+          </>
+        )}
       </p>
       <div className="between">
         <b>Market cap · {compact(bars[bars.length - 1].close * supply)} SOL</b>

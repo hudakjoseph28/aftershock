@@ -55,21 +55,29 @@
       if (valid(a)) return a;
     }
     if (
+      location.hostname.endsWith("fomo.family") &&
+      url.pathname.startsWith("/prices/")
+    )
+      return "";
+    if (
       !/\/(solana|meme|token|coin|trade|pair)\//i.test(url.pathname) &&
       !url.pathname.split("/").some(valid)
     )
       return "";
+    const routeAddress = url.pathname.split("/").reverse().find(valid);
+    if (routeAddress) return routeAddress;
+    const candidates = new Set();
     for (const el of document.querySelectorAll(
-      "[data-token-mint],[data-mint-address],a[href*='solscan.io/token/'],a[href*='explorer.solana.com/address/']",
+      "[data-token-mint],[data-mint-address],a[href*='solscan.io/token/']",
     )) {
       const a =
         el.dataset.tokenMint ||
         el.dataset.mintAddress ||
         el.pathname?.split("/").pop();
       if (valid(a) && a !== "So11111111111111111111111111111111111111112")
-        return a;
+        candidates.add(a);
     }
-    return url.pathname.split("/").reverse().find(valid) || "";
+    return candidates.size === 1 ? [...candidates][0] : "";
   }
   let current;
   function sync() {
@@ -81,7 +89,11 @@
     const address = detect();
     if (current === address) return;
     current = address;
-    frame.src = root + "/panel?token=" + encodeURIComponent(address);
+    frame.src =
+      root +
+      "/panel?token=" +
+      encodeURIComponent(address) +
+      (demo ? "&demo=1" : "");
   }
   const timer = setInterval(sync, 1000);
   sync();

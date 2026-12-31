@@ -655,3 +655,47 @@ th {
     height: 35vh;
   }
 }
+.analytics {
+  overflow: auto;
+  max-height: 480px;
+  margin: 12px 0;
+}
+.analytics table {
+  width: 100%;
+  white-space: nowrap;
+}
+.analytics tr + tr td,
+article {
+  border-top: 1px solid var(--line);
+}
+.analytics th,
+.analytics td {
+  text-align: right;
+}
+.analytics :is(th, td):first-child {
+  text-align: left;
+}
+.analytics th {
+  color: var(--muted);
+  font-weight: 500;
+}
+article {
+  padding: 12px 0;
+}
+article p {
+  margin: 4px 0;
+  color: var(--ink);
+}
+[role="alert"],
+article {
+  overflow-wrap: anywhere;
+}
+.terminal .history {
+  width: min(660px, 100%);
+  font-variant-numeric: tabular-nums;
+}
+.terminal .history td {
+  font:
+    12px GeistMono,
+    monospace;
+}

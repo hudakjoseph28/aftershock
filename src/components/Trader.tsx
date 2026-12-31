@@ -19,18 +19,21 @@ import {
   balance,
   readWatch,
   waiting,
-  matches,
+  evaluateAlerts,
+  post,
+  readAnalytics,
   type Rule,
   type Feed,
 } from "@/lib/watchAdapter";
 import { compact, history } from "@/lib/chartData";
+import { Analytics } from "./Analytics";
 import { MarketChart } from "./MarketChart";
 
 export function Loading() {
   return (
     <div role="status" className="loading">
       <i />
-      Reading the pool and holders…
+      Reading the pool…
     </div>
   );
 }
@@ -49,28 +52,68 @@ export function Token({
     [error, fail] = useState(""),
     [retry, again] = useState(0),
     [paused, pause] = useState(false);
+  const [enriching, enrich] = useState(true);
   useEffect(() => {
-    let active = true,
-      timer: ReturnType<typeof setTimeout>;
-    async function load() {
-      const r = await getDrydockEngine().loadLiveToken({
-        address,
-        candleIntervalSeconds: 300,
-        candleLimit: 1000,
-      });
-      if (!active) return;
-      if (r.ok && r.value.snapshot.source === "mainnet") {
-        set(r.value.snapshot);
+    const controller = new AbortController(),
+      { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    const request = { address, candleIntervalSeconds: 300, candleLimit: 1000 };
+    async function load(attempt = 0) {
+      const r = await getDrydockEngine().loadLiveToken(request);
+      if (signal.aborted) return;
+      if (!r.ok || r.value.snapshot.source !== "mainnet") {
+        if (attempt < 2) {
+          timer = setTimeout(() => load(attempt + 1), 800 * (attempt + 1));
+          return;
+        }
+        fail("Pool unavailable. Check the mint and mainnet connection.");
+      } else {
+        const core = r.value.snapshot;
+        set(core);
         fail("");
-      } else fail("Pool unavailable. Check the mint and mainnet connection.");
-      if (!paused) timer = setTimeout(load, 30000);
+        enrich(!core.holders.length);
+        if (
+          mini &&
+          window.parent !== window &&
+          location.search.includes("demo=1")
+        ) {
+          window.parent.postMessage(
+            {
+              type: "aftershock-candles",
+              mint: core.mint,
+              candles: core.candles,
+            },
+            location.origin,
+          );
+        }
+        try {
+          const { snapshot } = await post<{ snapshot: Snapshot }>(
+            "live/enrich",
+            request,
+            signal,
+          );
+          if (!signal.aborted && snapshot.mint === core.mint)
+            set({
+              ...core,
+              holders: snapshot.holders,
+              holderGroups: snapshot.holderGroups,
+              suspectedBundles: snapshot.suspectedBundles,
+              creator: snapshot.creator,
+            });
+        } catch {
+          /* Keep the fast snapshot if holder sources are unavailable. */
+        }
+        if (signal.aborted) return;
+        enrich(false);
+      }
+      timer = setTimeout(load, 30000);
     }
-    if (!paused) load();
+    if (!paused) timer = setTimeout(load, 0);
     return () => {
-      active = false;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [address, retry, paused]);
+  }, [address, retry, paused, mini]);
   return (
     <>
       {error && (
@@ -98,7 +141,7 @@ export function Token({
         </a>
       )}
       {s ? (
-        <Workspace {...{ s, initial, mini, back, pause }} />
+        <Workspace {...{ s, initial, mini, back, pause, enriching }} />
       ) : (
         !error && (
           <>
@@ -116,14 +159,18 @@ function Workspace({
   mini,
   back,
   pause,
+  enriching,
 }: {
   s: Snapshot;
   initial: string[];
   mini: boolean;
   back?: () => void;
+  enriching: boolean;
   pause: (v: boolean) => void;
 }) {
-  const [watch, setWatch] = useState(() => [...new Set(initial.filter(valid))]),
+  const [watch, setWatch] = useState(() =>
+      [...new Set(initial.filter(valid))].slice(0, 25),
+    ),
     [feed, receive] = useState<Feed>(waiting),
     [rules, setRules] = useState<Rule[]>([]),
     [alert, notify] = useState(""),
@@ -141,12 +188,46 @@ function Workspace({
     [busy, wait] = useState(false),
     [table, save] = useState<Record<string, string>>({});
   const [calculatedAt, stamp] = useState<number>();
+  const [checking, check] = useState(false),
+    [ruleError, ruleFail] = useState(false);
+  const [analytics, hydrate] =
+      useState<Awaited<ReturnType<typeof readAnalytics>>>(),
+    [unavailable, missing] = useState(false);
+  const deeper = !mini && detail !== "Wallet activity";
+  useEffect(() => {
+    if (!deeper) return;
+    const c = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const data = await readAnalytics(s.mint, c.signal);
+        if (c.signal.aborted) return;
+        if (data.mint !== s.mint) throw Error();
+        hydrate(data);
+        missing(false);
+      } catch {
+        if (c.signal.aborted) return;
+        missing(true);
+      }
+      timer = setTimeout(refresh, 60000);
+    }
+    refresh();
+    return () => {
+      c.abort();
+      clearTimeout(timer);
+    };
+  }, [deeper, s.mint]);
   const seen = useRef(new Set<string>()),
     serial = useRef(0);
   const bars = useMemo(() => history(s.candles, interval), [s, interval]);
   const all = groups(s, feed, watch),
     top = all.find((g) => g.kind === "top-holders"),
-    holders = s.holders.filter((h) => !h.isPoolInventory);
+    holders = s.holders.filter((h) => !h.isPoolInventory && +h.amount > 0);
+  const activePool = s.pool.dammV2PoolAddress ?? s.pool.poolAddress;
+  const markers = useMemo(
+    () => feed.trades.filter((t) => t.poolAddress === activePool),
+    [activePool, feed.trades],
+  );
   const chosen = all.find((g) => g.id === wallet) ?? all[0],
     target = watch.includes(wallet) ? wallet : watch[0];
   const cap = +s.supply * +s.pool.price;
@@ -159,12 +240,23 @@ function Workspace({
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    if (!watch.length) return;
+    check(true);
+    let previous = waiting,
+      cycle = 0;
     async function poll() {
-      const next = await readWatch(s.mint, watch, controller.signal);
+      const next = await readWatch(
+        s.mint,
+        watch,
+        controller.signal,
+        previous,
+        cycle++ % 6 === 0,
+      );
       if (controller.signal.aborted) return;
+      check(false);
+      previous = next;
       receive(next);
-      if (watch.length)
-        timer = setTimeout(poll, next.connected ? 10000 : 30000);
+      if (watch.length) timer = setTimeout(poll, next.connected ? 6000 : 15000);
     }
     poll();
     return () => {
@@ -173,17 +265,33 @@ function Workspace({
     };
   }, [s.mint, watch]);
   useEffect(() => {
-    for (const trade of feed.trades)
-      if (!seen.current.has(trade.id) && rules.some((r) => matches(r, trade))) {
-        seen.current.add(trade.id);
-        notify(
-          short(trade.wallet) +
-            " sold " +
-            percent(trade.bagPercent!) +
-            " of its bag.",
-        );
-      }
-  }, [feed, rules]);
+    if (!rules.length || !feed.connected) {
+      ruleFail(false);
+      return;
+    }
+    const c = new AbortController();
+    evaluateAlerts(s.supply, rules, feed.trades, c.signal)
+      .then((results) => {
+        if (c.signal.aborted) return;
+        ruleFail(false);
+        const messages: string[] = [];
+        for (const result of results) {
+          const id = result.ruleId;
+          if (!id) continue;
+          if (!result.fired) seen.current.delete(id);
+          else if (!seen.current.has(id)) {
+            seen.current.add(id);
+            messages.push(result.alert);
+          }
+        }
+        if (messages.length)
+          notify((old) => [old, ...messages].filter(Boolean).join(" "));
+      })
+      .catch(() => {
+        if (!c.signal.aborted) ruleFail(true);
+      });
+    return () => c.abort();
+  }, [feed, rules, s.supply]);
   function reset() {
     serial.current++;
     wait(false);
@@ -194,6 +302,8 @@ function Workspace({
     pause(false);
   }
   function flip(key: string) {
+    if (!watch.includes(key) && watch.length >= 25)
+      return fail("Watch up to 25 wallets at once.");
     reset();
     save({});
     stamp(undefined);
@@ -231,7 +341,11 @@ function Workspace({
       } else {
         const g = mode === "alert" ? all.find((x) => x.id === target) : chosen;
         if (!g) throw Error("A known balance is needed for a preview.");
-        const m = await project(s, g, mode === "alert" ? +limit : amount);
+        const share =
+          mode === "alert" ? (+limit * +s.supply) / +g.tokenAmount : amount;
+        if (share > 100)
+          throw Error("The threshold exceeds this wallet’s current balance.");
+        const m = await project(s, g, share);
         if (serial.current !== id) return;
         if (mode === "alert") line(m.after);
         else show(m);
@@ -250,9 +364,37 @@ function Workspace({
       Reset to real chart
     </button>
   );
-  const status = feed.connected
-    ? "Live wallet feed"
-    : "Waiting for live wallet feed";
+  const status = !watch.length
+    ? "Watch a wallet to see its trades."
+    : checking
+      ? "Loading wallet activity…"
+      : !feed.connected
+        ? "Wallet feed unavailable. Retrying…"
+        : feed.partial
+          ? "Partial trade history"
+          : "Live wallet feed";
+  const activity = (
+    <>
+      {(!feed.connected || feed.partial || !feed.trades.length) && (
+        <p>
+          {feed.connected && !feed.trades.length
+            ? "No watched trades in recent pool activity."
+            : status}
+        </p>
+      )}
+      {feed.trades.slice(0, mini ? 1 : 100).map((t) => (
+        <article key={t.id}>
+          <small title={t.wallet}>
+            {short(t.wallet)} ·{" "}
+            {new Date(t.timestampUnix * 1000).toLocaleString()} · {t.side} ·{" "}
+            {compact(+t.quoteAmount)} {unit(s)}
+          </small>
+          <p>{t.explanation || "Explanation unavailable."}</p>
+          {t.effects.pending && <small>Follow-on activity pending</small>}
+        </article>
+      ))}
+    </>
+  );
   const panel = (
     <aside>
       <div className="tabs">
@@ -281,7 +423,11 @@ function Workspace({
               e.preventDefault();
               const key = input.trim();
               if (!valid(key)) return fail("Enter a valid Solana address.");
-              if (!watch.includes(key)) flip(key);
+              if (!watch.includes(key)) {
+                if (watch.length >= 25)
+                  return fail("Watch up to 25 wallets at once.");
+                flip(key);
+              }
               write("");
               fail("");
             }}
@@ -335,7 +481,8 @@ function Workspace({
                 <span>{percent((+h.amount / +s.supply) * 100)}</span>
               </button>
             ))}
-            {!holders.length && "No holder data available."}
+            {!holders.length &&
+              (enriching ? "Loading holders…" : "No holder data available.")}
           </div>
         </>
       ) : tab === "What if" ? (
@@ -415,6 +562,7 @@ function Workspace({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                seen.current.delete(target);
                 setRules([
                   ...rules.filter((r) => r.wallet !== target),
                   { wallet: target, percent: +limit, since: Date.now() / 1000 },
@@ -451,7 +599,7 @@ function Workspace({
                     change(e.target.value);
                   }}
                 />
-                % or more of its bag
+                % or more of supply in 60s
               </label>
               {!mini && (
                 <button
@@ -486,10 +634,10 @@ function Workspace({
               className="wallet"
               onClick={() => setRules(rules.filter((x) => x !== r))}
             >
-              {short(r.wallet)} ≥ {r.percent}% <X size={14} />
+              {short(r.wallet)} ≥ {r.percent}% supply · 60s <X size={14} />
             </button>
           ))}
-          {mini && !feed.connected && <small>{status}</small>}
+          {mini && watch.length > 0 && activity}
         </>
       )}
     </aside>
@@ -501,10 +649,10 @@ function Workspace({
       {back && <button onClick={back}>Change token</button>}
     </div>
   );
-  const banner = alert && (
+  const banner = (alert || (ruleError && rules.length > 0)) && (
     <div role="alert">
-      {alert}
-      <button onClick={() => notify("")}>Dismiss</button>
+      {alert || "Alert evaluation unavailable. Retrying…"}
+      {alert && <button onClick={() => notify("")}>Dismiss</button>}
     </div>
   );
   if (mini)
@@ -512,7 +660,7 @@ function Workspace({
       <>
         {head}
         <div className="between">
-          {cash(s, cap)} <span>Dev · {dev(s)}</span>
+          {cash(s, cap)} <span>Dev · {enriching ? "Loading…" : dev(s)}</span>
         </div>
         {banner}
         {panel}
@@ -524,15 +672,20 @@ function Workspace({
   const stats = [
     ["Market cap", cash(s, cap)],
     ["Liquidity · quote reserve", cash(s, +s.pool.quoteReserve)],
-    ["Dev holding", dev(s)],
-    ["Top 10", top ? percent((100 * +top.tokenAmount) / +s.supply) : "Unknown"],
+    ["Dev holding", enriching ? "Loading…" : dev(s)],
+    [
+      "Top 10",
+      enriching
+        ? "Loading…"
+        : top
+          ? percent((100 * +top.tokenAmount) / +s.supply)
+          : "Unknown",
+    ],
     [
       "Curve",
       s.pool.migrated ? "Bonded" : percent(s.pool.curveProgressBps / 100),
     ],
   ];
-  const volume = (rows: typeof bars) =>
-    compact(rows.reduce((a, b) => a + b.volume, 0));
   return (
     <section className="trader">
       {head}
@@ -568,7 +721,7 @@ function Workspace({
           <MarketChart
             bars={bars}
             multiplier={+s.supply * fx(s)}
-            trades={feed.trades}
+            trades={markers}
             interval={interval}
             move={
               move && {
@@ -613,80 +766,16 @@ function Workspace({
           ))}
         </div>
         {detail === "Wallet activity" ? (
-          feed.trades.length ? (
-            feed.trades.map((t) => (
-              <p key={t.id}>
-                {new Date(t.unix * 1000).toLocaleString()} · {short(t.wallet)} ·{" "}
-                {t.side === "buy" ? "Bought" : "Sold"}{" "}
-                {Number.isFinite(t.volumeQuote) &&
-                  compact(t.volumeQuote!) + " " + unit(s)}{" "}
-                · {t.explanation || "Impact unavailable"}
-              </p>
-            ))
-          ) : (
-            <p>
-              {feed.connected
-                ? "No watched trades reported."
-                : "Live wallet trade feed connects when backend watch is active."}
-            </p>
-          )
-        ) : detail === "Concentration" ? (
-          <>
-            <p>
-              Top 10 excluding developer and pool inventory · {stats[3][1]}{" "}
-              &nbsp; Dev · {dev(s)}
-            </p>
-            <details>
-              <summary>
-                Suspected linked wallets ({s.suspectedBundles?.length ?? 0}{" "}
-                groups)
-              </summary>
-              <p>
-                Shared activity can suggest a link. It does not prove common
-                ownership.
-              </p>
-              {s.suspectedBundles?.map((b, i) => (
-                <p key={i}>
-                  {b.evidence.join(" · ")}{" "}
-                  {b.wallets.map((w) => short(w.owner)).join(", ")}
-                </p>
-              ))}
-            </details>
-          </>
-        ) : detail === "Volume" ? (
-          bars.length ? (
-            <p>
-              Last {bars.length} candles · {volume(bars)} {unit(s)} total &nbsp;
-              / &nbsp; Up candles {volume(bars.filter((b) => b.close > b.open))}{" "}
-              · Down {volume(bars.filter((b) => b.close < b.open))} · Flat{" "}
-              {volume(bars.filter((b) => b.close === b.open))}
-            </p>
-          ) : (
-            <p>No volume data.</p>
-          )
-        ) : !watch.length ? (
-          <p>Watch a wallet to see this analysis.</p>
-        ) : detail === "P&L & flows" ? (
-          <>
-            {!feed.connected && <p>{status}</p>}
-            {watch.map((w) => {
-              const data = feed.wallets[w];
-              return (
-                <p key={w}>
-                  {short(w)} · P&L{" "}
-                  {data?.pnlQuote != null ? cash(s, data.pnlQuote) : "Unknown"}{" "}
-                  · Net flow{" "}
-                  {data?.netFlowQuote != null
-                    ? cash(s, data.netFlowQuote)
-                    : "Unknown"}
-                </p>
-              );
-            })}
-          </>
+          activity
         ) : (
+          <Analytics
+            {...{ s, analytics, unavailable, detail, watch, enriching }}
+          />
+        )}
+        {detail === "Sell impact" && watch.length > 0 && (
           <>
             <button disabled={busy} onClick={() => run("table")}>
-              Calculate separate 100% sales
+              Calculate watched wallets separately (100%)
             </button>
             {calculatedAt && (
               <small>

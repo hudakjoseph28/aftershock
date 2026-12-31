@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { sample, migratedSample } from "@/lib/model";
-import { getDrydockEngine } from "@/lib/engine/adapter";
+import type { Candle } from "@/lib/engine/contract";
 import { history, type Bar } from "@/lib/chartData";
 import { MarketChart } from "@/components/MarketChart";
 import { short } from "@/lib/analysis";
@@ -21,20 +21,19 @@ export default function Demo() {
     return () => script.remove();
   }, []);
   useEffect(() => {
-    let active = true;
     update([]);
-    getDrydockEngine()
-      .loadLiveToken({
-        address: token,
-        candleIntervalSeconds: 300,
-        candleLimit: 1000,
-      })
-      .then((r) => {
-        if (active && r.ok) update(history(r.value.snapshot.candles));
-      });
-    return () => {
-      active = false;
-    };
+    function onCandles(event: MessageEvent) {
+      if (
+        event.origin !== location.origin ||
+        event.data?.type !== "aftershock-candles" ||
+        event.data.mint !== token ||
+        !Array.isArray(event.data.candles)
+      )
+        return;
+      update(history(event.data.candles as Candle[]));
+    }
+    window.addEventListener("message", onCandles);
+    return () => window.removeEventListener("message", onCandles);
   }, [token]);
   return (
     <main id="main" className="terminal">
@@ -62,22 +61,36 @@ export default function Demo() {
         <small>{short(token)} &nbsp; / &nbsp; SOL · 5m</small>
       </h2>
       {bars.length ? <MarketChart bars={bars} /> : <Backdrop />}
-      <div className="tabs">
-        <b>Market history</b>
-        <span>Time</span>
-        <span>Close</span>
-        <span>Volume</span>
-      </div>
-      {bars
-        .slice(-8)
-        .reverse()
-        .map((b) => (
-          <div className="row" key={b.t}>
-            <small>{new Date(b.t * 1000).toLocaleString()}</small>
-            <code>{b.close}</code>
-            <code>{b.volume}</code>
-          </div>
-        ))}
+      <h3>Market history</h3>
+      <table className="history">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Close (SOL)</th>
+            <th>Volume (SOL)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bars
+            .slice(-8)
+            .reverse()
+            .map((b) => (
+              <tr key={b.t}>
+                <td>{new Date(b.t * 1000).toLocaleString()}</td>
+                <td>
+                  {b.close.toLocaleString("en-US", {
+                    maximumSignificantDigits: 6,
+                  })}
+                </td>
+                <td>
+                  {b.volume.toLocaleString("en-US", {
+                    maximumSignificantDigits: 5,
+                  })}
+                </td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
     </main>
   );
 }
