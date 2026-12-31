@@ -1,6 +1,7 @@
 import type { EngineMeta } from "@/lib/live-token/contract";
 import { loadMarketTape } from "@/lib/market-tape/fetch";
-import { readFreshCache, writeCache } from "@/lib/live-token/cache";
+import { readCache, readFreshCache, writeCache } from "@/lib/live-token/cache";
+import type { LiveHolder } from "@/lib/live-token/contract";
 import {
   ROUTE_BUDGET_MS,
   mapWithConcurrency,
@@ -122,12 +123,11 @@ export async function loadWalletAnalytics(
   const requestedWallets = normalized.value.wallets;
   // When the caller names the wallets, analytics does not need the holder
   // snapshot, so skip the slow launch/holder reads in the market context.
-  const loadMarket =
-    deps.loadMarket ??
-    (requestedWallets && requestedWallets.length > 0
-      ? loadAnalyticsMarketLight
-      : loadAnalyticsMarket);
-  const market = await withDeadline(
+  // Resolve-only market lookup: the full context also loads launch evidence
+  // and holders, which could run past the route budget. Top holders come from
+  // the cached holder snapshot when the caller does not name wallets.
+  const loadMarket = deps.loadMarket ?? loadAnalyticsMarketLight;
+  let market = await withDeadline(
     loadMarket(normalized.value.address),
     deadline.remainingMs(),
     null,
@@ -144,6 +144,27 @@ export async function loadWalletAnalytics(
   }
 
   let wallets = normalized.value.wallets;
+  if (!wallets && !deps.loadMarket) {
+    const cachedHolders = readCache<{ holders: LiveHolder[] }>(
+      `holders:v2:${market.value.mint}`,
+      24 * 60 * 60_000,
+    );
+    const cached = (cachedHolders?.value.holders ?? []).filter(
+      (row) => row.isPoolInventory === false,
+    );
+    if (cached.length > 0) {
+      wallets = cached.slice(0, DEFAULT_TOP_HOLDERS).map((row) => row.owner);
+    } else {
+      const loaded = await withDeadline(
+        loadAnalyticsMarket(normalized.value.address),
+        deadline.remainingMs(),
+        null,
+      );
+      if (loaded?.ok) {
+        market = loaded;
+      }
+    }
+  }
   if (!wallets) {
     if (market.value.holdersFreshness.status === "unknown") {
       return fail(

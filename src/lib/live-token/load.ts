@@ -170,10 +170,20 @@ async function loadCoreBundle(
     return ok(mergeCachedEnrichment(fresh.value));
   }
 
+  const staleCore = () => {
+    const stale = readCache<SnapshotBundle>(key, 24 * 60 * 60_000);
+    return stale ? ok(mergeCachedEnrichment(stale.value)) : null;
+  };
+
   const pending = pendingCore.get(key);
   if (pending) {
-    const built = await pending;
-    return built.ok ? ok(mergeCachedEnrichment(built.value)) : built;
+    const built = await withDeadline(pending, 10_000, null);
+    if (built?.ok) return ok(mergeCachedEnrichment(built.value));
+    const stale = staleCore();
+    if (stale) return stale;
+    if (built) return built;
+    const late = await pending;
+    return late.ok ? ok(mergeCachedEnrichment(late.value)) : late;
   }
 
   const work = (async () => {
@@ -187,8 +197,16 @@ async function loadCoreBundle(
   })().finally(() => pendingCore.delete(key));
 
   pendingCore.set(key, work);
-  const built = await work;
-  return built.ok ? ok(mergeCachedEnrichment(built.value)) : built;
+  const built = await withDeadline(work, 10_000, null);
+  if (built?.ok) {
+    return ok(mergeCachedEnrichment(built.value));
+  }
+  // Slow or failed refresh: serve the last good snapshot instead of waiting
+  // past the route budget or returning an upstream abort as an error.
+  const stale = staleCore();
+  if (stale) return stale;
+  const late = built ?? (await work);
+  return late.ok ? ok(mergeCachedEnrichment(late.value)) : late;
 }
 
 async function buildEnrichment(

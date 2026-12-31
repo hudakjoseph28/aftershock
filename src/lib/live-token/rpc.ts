@@ -166,7 +166,7 @@ export async function ensureMainnet(): Promise<Connection> {
 
 export async function withRpcRetry<T>(
   work: () => Promise<T>,
-  attempts = 4,
+  attempts = 2,
 ): Promise<T> {
   let lastError: unknown;
   const urls = mainnetRpcUrls();
@@ -195,8 +195,9 @@ export async function withRpcRetry<T>(
         text.toLowerCase().includes("too many requests") ||
         text.toLowerCase().includes("timeout");
       if (cachedUrl) markCooldown(cachedUrl);
-      const aborted = text.toLowerCase().includes('abort');
-      if ((!retryable && !aborted) || i === attempts - 1) {
+      // A timed-out call already waited the full per-call timeout; retrying it
+      // doubled upstream load exactly when the endpoint was slow.
+      if (!retryable || i === attempts - 1) {
         throw error;
       }
       // Switching endpoints is the retry; only pause briefly.

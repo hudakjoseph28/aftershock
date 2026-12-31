@@ -1,4 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
+import { withDeadline } from "@/lib/engine/deadline";
 import {
   DAMM_V2_MIGRATION_FEE_ADDRESS,
   deriveDammV2PoolAddress,
@@ -21,7 +22,7 @@ import { ensureMainnet, withRpcRetry } from "./rpc";
 import type { DrydockResult, InputKind, QuoteMethod } from "./contract";
 import type { ResolvedLiveMarket } from "./types";
 import { isContractAddress, normalizeAddress } from "./address";
-import { readFreshCache, writeCache } from "./cache";
+import { readCache, readFreshCache, writeCache } from "./cache";
 import {
   dexscreenerTokenPools,
   discoverPools,
@@ -670,7 +671,11 @@ export async function resolveLiveAddress(
   }
   const pending = pendingResolve.get(cacheKey);
   if (pending) {
-    return pending;
+    const stalePending = readCache<ResolvedLiveMarket>(cacheKey, 24 * 60 * 60_000);
+    if (!stalePending) return pending;
+    const joined = await withDeadline(pending, 6_000, null);
+    if (joined?.ok) return joined;
+    return { ok: true, value: stalePending.value };
   }
 
   const work = (async (): Promise<DrydockResult<ResolvedLiveMarket>> => {
@@ -691,6 +696,14 @@ export async function resolveLiveAddress(
         resolved = fallback;
       }
     }
+    if (!resolved.ok) {
+      // RPC timed out or aborted: a previously resolved answer is better than
+      // an error. Keep serving it while the next call retries upstream.
+      const stale = readCache<ResolvedLiveMarket>(cacheKey, 24 * 60 * 60_000);
+      if (stale) {
+        resolved = { ok: true, value: stale.value };
+      }
+    }
     if (resolved.ok) {
       resolved.value.pastedAddress = trimmed;
       resolved.value.inputAddress = trimmed;
@@ -707,7 +720,15 @@ export async function resolveLiveAddress(
   })().finally(() => pendingResolve.delete(cacheKey));
 
   pendingResolve.set(cacheKey, work);
-  return work;
+  const stale = readCache<ResolvedLiveMarket>(cacheKey, 24 * 60 * 60_000);
+  if (!stale) {
+    return work;
+  }
+  // A refresh that is slow upstream should not hold the caller: answer with
+  // the last resolved market after 6s while the refresh keeps running.
+  const refreshed = await withDeadline(work, 6_000, null);
+  if (refreshed?.ok) return refreshed;
+  return { ok: true, value: stale.value };
 }
 
 async function resolveViaRpc(

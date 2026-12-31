@@ -3,6 +3,9 @@ import { isContractAddress } from "@/lib/live-token/address";
 import { atomsToUi } from "@/lib/live-token/amounts";
 import { WRAPPED_SOL_MINT } from "@/lib/live-token/constants";
 import { loadHolders } from "@/lib/live-token/holders";
+import { readCache } from "@/lib/live-token/cache";
+import { withDeadline } from "@/lib/engine/deadline";
+import type { HolderLoad } from "@/lib/live-token/types";
 import { ensureMainnet, withRpcRetry } from "@/lib/live-token/rpc";
 import type { ResolvedLiveMarket } from "@/lib/live-token/types";
 import { loadSolUsd, quoteUsdPrice } from "@/lib/live-token/usd";
@@ -256,7 +259,31 @@ async function selectSellers(params: {
     return { ok: true, sellers, soldAtoms };
   }
 
-  const holders = await loadHolders(params.market, decimals, supplyAtoms);
+  let holders = await withDeadline(
+    loadHolders(params.market, decimals, supplyAtoms),
+    6_000,
+    null,
+  );
+  if (!holders || holders.freshness.status === "unknown" || holders.holders.length === 0) {
+    const cached = readCache<HolderLoad>(`holders:v2:${params.mint}`, 24 * 60 * 60_000);
+    if (cached) {
+      holders = {
+        ...cached.value,
+        freshness: {
+          status: "ok",
+          fetchedAtUnix: cached.fetchedAtUnix,
+          source: cached.source,
+        },
+      };
+    }
+  }
+  if (!holders) {
+    return fail(
+      "holders-unavailable",
+      "Holder lookup ran out of time. Try again in a moment.",
+      "preset",
+    );
+  }
   if (holders.freshness.status === "unknown" || holders.holders.length === 0) {
     return fail(
       "holders-unavailable",
