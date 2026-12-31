@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshots/landing-extension-download.png" alt="Aftershock landing page with the Download Chrome Extension button and a real Max top-5 sell capture" width="100%">
+  <img src="docs/screenshots/landing-extension-download.png" alt="Aftershock token search, SAN and GME examples, overlay demo and Chrome extension download" width="100%">
 </p>
 
 <h1 align="center">Aftershock</h1>
@@ -29,20 +29,17 @@ Aftershock is a read-only Solana memecoin risk tool. The main product is a Chrom
 
 This is the main way to use Aftershock.
 
-1. **Download the ZIP** from [the live site](https://aftershock-solana.vercel.app/downloads/aftershock-extension.zip), or build it from this repo with `npm run build:extension` (writes `public/downloads/aftershock-extension.zip`).
-2. **Unzip the file** and keep the folder on your computer.
-3. **Open Chrome extensions**: paste `chrome://extensions` into the address bar and press Enter.
-4. **Enable Developer mode** with the toggle in the top right.
-5. **Click Load unpacked** and select the unzipped folder (the one that contains `manifest.json`). From a repo checkout you can also select `extension/` directly.
-6. **Open a coin** on Axiom, GMGN, Dexscreener, fomo or pump.fun, then press **Alt + Shift + A** (Option + Shift + A on Mac) or reload the tab to open the floating panel.
+1. **Download and unzip** [the Chrome extension](https://aftershock-solana.vercel.app/downloads/aftershock-extension.zip). Keep the extracted folder on your computer. To build the ZIP locally, run `npm run build:extension`.
+2. **Load Aftershock in Chrome.** Open `chrome://extensions`, enable **Developer mode** in the top right, then click **Load unpacked** and select the folder containing `manifest.json`. From a repo checkout you can also select `extension/` directly.
+3. **Open a coin** on Axiom, GMGN, Dexscreener, fomo or pump.fun, then press **Alt + Shift + A** (Option + Shift + A on Mac) or reload the tab to open the floating panel.
 
 The extension talks to the hosted API at `https://aftershock-solana.vercel.app` by default, so nothing else needs to run.
 
-<p align="center"><img src="docs/screenshots/install-guide.png" alt="Six install steps on the Aftershock landing page" width="90%"></p>
+<p align="center"><img src="docs/screenshots/install-guide.png" alt="Three install steps on the Aftershock landing page" width="90%"></p>
 
 ### Try it in the browser
 
-No install needed: open the live site and choose **Try it in the browser**, or go to `/panel`. Paste a Solana mint or pair address to load the same analysis.
+On the [home page](https://aftershock-solana.vercel.app), paste a Solana mint or pair address and choose **Load token**, or try **SAN** or **GME**. Choose **Overlay** to preview the floating panel. The compact browser view remains available at [`/panel`](https://aftershock-solana.vercel.app/panel).
 
 ### Analyze a coin
 
@@ -111,7 +108,7 @@ All screenshots are real captures from the local app on December 31, 2026.
 - **PnL and sell-likelihood** per holder, plus **safe size**.
 - **Confidence score** you can click for reasons, trades and SOL transfers.
 - **Watch stars and sale alerts** per wallet.
-- **Extension-first landing page** with the download button and a six-step install guide, and the web app (`/panel`) as the browser option.
+- **Token search at `/`** with SAN and GME examples, an overlay demo, the Chrome extension download and a three-step install guide.
 
 ## How it's built
 
