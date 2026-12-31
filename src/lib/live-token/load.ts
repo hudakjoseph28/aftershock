@@ -28,7 +28,7 @@ import { loadLaunchEvidence, type LaunchEvidence } from "./creator";
 import { loadSuspectedBundles } from "./bundles";
 import { getDbcClient } from "./clients";
 import { loadSolUsd, marketCapUsd, quoteUsdPrice } from "./usd";
-import { readFreshCache, writeCache } from "./cache";
+import { readCache, readFreshCache, writeCache } from "./cache";
 import {
   ROUTE_BUDGET_MS,
   startDeadline,
@@ -202,7 +202,22 @@ async function buildEnrichment(
   const resolved = await resolveLiveAddress(req.address);
   const market = resolved.ok ? resolved.value : null;
   const launchEarly = market ? loadLaunchEvidence(market).catch(() => null) : null;
-  const core = await corePromise;
+  let core = await withDeadline(
+    corePromise,
+    Math.max(1_000, enrichDeadline.remainingMs() - 2_000),
+    null,
+  );
+  if (!core) {
+    const stale = readCache<SnapshotBundle>(
+      coreCacheKey(req),
+      24 * 60 * 60_000,
+    );
+    if (stale) {
+      core = ok(mergeCachedEnrichment(stale.value));
+    } else {
+      core = await corePromise;
+    }
+  }
   if (!core.ok) {
     return core;
   }

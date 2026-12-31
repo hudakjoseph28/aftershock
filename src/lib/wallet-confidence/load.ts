@@ -3,6 +3,7 @@ import { loadSuspectedBundles } from "@/lib/live-token/bundles";
 import type { DrydockResult, EngineMeta, LiveHolder } from "@/lib/live-token/contract";
 import { fail, ok } from "@/lib/live-token/errors";
 import { loadHolders } from "@/lib/live-token/holders";
+import type { HolderLoad } from "@/lib/live-token/types";
 import { LIVE_TOKEN_ENGINE } from "@/lib/live-token/engine";
 import { RUGCHECK_REPORT_BASE } from "@/lib/live-token/constants";
 import { fetchJson } from "@/lib/live-token/rpc";
@@ -18,7 +19,7 @@ import {
   startDeadline,
   withDeadline,
 } from "@/lib/engine/deadline";
-import { readFreshCache, writeCache } from "@/lib/live-token/cache";
+import { readCache, readFreshCache, writeCache } from "@/lib/live-token/cache";
 import { resolveConfidenceMarket, type ConfidenceInputKind } from "./identity";
 import { traceRecycling } from "./recycle";
 import { scoreWallet, type ScoredWallet, type WalletFactorInputs } from "./score";
@@ -302,14 +303,15 @@ export async function loadWalletConfidence(
   }
 
   const market = resolved.value;
-  const creator = await withDeadline(
+  // Creator lookup runs alongside the holder read instead of before it.
+  const creatorPromise = withDeadline(
     cheapCreator(market.mint, market.liveMarket.creator),
     Math.min(4_000, deadline.remainingMs()),
     undefined,
   );
   const holderMarket = {
     ...market.liveMarket,
-    creator,
+    creator: market.liveMarket.creator,
   };
 
   // Bags for explicitly requested wallets do not depend on the holder
@@ -340,11 +342,34 @@ export async function loadWalletConfidence(
     market.decimals,
   );
   const tapePromise = loadMarketTape(holderMarket);
-  const [holders, bundles, tape] = await Promise.all([
+  const holderResults = await Promise.all([
     withDeadline(holdersPromise, deadline.remainingMs(), null),
     withDeadline(bundlesPromise, deadline.remainingMs(), null),
     withDeadline(tapePromise, deadline.remainingMs(), null),
   ]);
+  let holders = holderResults[0];
+  const bundles = holderResults[1];
+  const tape = holderResults[2];
+  const creator = await creatorPromise;
+  if (!holderMarket.creator && creator) holderMarket.creator = creator;
+  if (!holders) {
+    // Holder read ran out of time: use the last cached holder snapshot if any.
+    const cachedHolders = readCache<{
+      holders: LiveHolder[];
+      inventory: LiveHolder[];
+    }>(`holders:v2:${market.mint}`, 24 * 60 * 60_000);
+    if (cachedHolders) {
+      holders = {
+        holders: cachedHolders.value.holders,
+        inventory: cachedHolders.value.inventory,
+        freshness: {
+          status: "ok",
+          fetchedAtUnix: cachedHolders.fetchedAtUnix,
+          source: cachedHolders.source,
+        },
+      } as HolderLoad;
+    }
+  }
   if (!holders) partial = true;
   if (!bundles) partial = true;
   if (!tape) partial = true;

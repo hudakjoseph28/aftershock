@@ -333,6 +333,52 @@ export async function resolveConfidenceMarket(
     return fail("invalid-request", "address is not a Solana account", "address");
   }
 
+  // Fast path: the shared resolver is cached (10 min) and already knows the
+  // mint, pool, and venue. The Dexscreener pair probe below costs extra calls
+  // and used to push confidence past its route budget.
+  const fast = await resolveLiveAddress(address).catch(() => null);
+  if (fast?.ok) {
+    let decimals = fast.value.decimals ?? 0;
+    let supplyAtoms = BigInt(0);
+    let quoteReserve: number | null = null;
+    let priceQuote: string | null = null;
+    try {
+      const pool = await loadPoolState(fast.value);
+      decimals = pool.decimals;
+      supplyAtoms = pool.supplyAtoms;
+      quoteReserve = asNumber(pool.pool.quoteReserve);
+      priceQuote = pool.pool.price;
+    } catch {
+      try {
+        const info = await mintInfo(fast.value.mint);
+        decimals = info.decimals;
+        supplyAtoms = info.supply;
+      } catch {
+        // Leave supply unknown; scoring treats missing supply as unknown.
+      }
+    }
+    const kind = fast.value.inputKind;
+    return {
+      ok: true,
+      value: {
+        inputAddress: address,
+        inputKind:
+          kind === "pair" || kind === "dbc-pool" || kind === "damm-v2-pool"
+            ? kind
+            : "mint",
+        mint: fast.value.mint,
+        poolAddress: fast.value.activePoolAddress,
+        dex: fast.value.dex,
+        quoteMint: fast.value.quoteMint,
+        quoteReserve,
+        priceQuote,
+        decimals,
+        supplyAtoms,
+        liveMarket: fast.value,
+      },
+    };
+  }
+
   const asPair = await dexscreenerPair(address);
   if (asPair?.pairAddress) {
     const mint = pairMint(asPair);

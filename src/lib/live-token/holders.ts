@@ -383,6 +383,39 @@ async function readCreatorBalance(
 ): Promise<LiveHolder | null> {
   try {
     const connection = await ensureMainnet();
+    // publicnode rejects getTokenAccountsByOwner (403 after ~2s, and it used to
+    // run on every holder load). Read the creator's associated token accounts
+    // with getAccountInfo instead, cached for 5 minutes.
+    const creatorKey = `creator-bag:${mint}:${creator}`;
+    const cachedBag = readFreshCache<LiveHolder | null>(creatorKey, 5 * 60_000);
+    if (cachedBag) return cachedBag.value;
+    const ownerKey = new PublicKey(creator);
+    const mintKey = new PublicKey(mint);
+    let ataAtoms = BigInt(0);
+    let ataAccount: string | undefined;
+    for (const program of [
+      "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+    ]) {
+      const ata = PublicKey.findProgramAddressSync(
+        [ownerKey.toBuffer(), new PublicKey(program).toBuffer(), mintKey.toBuffer()],
+        new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"),
+      )[0];
+      const info = await withRpcRetry(() => connection.getAccountInfo(ata));
+      if (!info || info.data.length < 72) continue;
+      ataAtoms += BigInt(info.data.readBigUInt64LE(64).toString());
+      ataAccount ??= ata.toBase58();
+    }
+    const ataBag: LiveHolder = {
+      owner: creator,
+      tokenAccount: ataAccount,
+      amount: atomsToUi(ataAtoms, decimals),
+      supplyShareBps: supplyShareBps(ataAtoms, supplyAtoms),
+      label: "Dev bag",
+      isPoolInventory: false,
+    };
+    writeCache(creatorKey, ataBag, "rpc");
+    return ataBag;
     const accounts = await withRpcRetry(() =>
       connection.getTokenAccountsByOwner(new PublicKey(creator), {
         mint: new PublicKey(mint),
