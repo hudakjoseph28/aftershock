@@ -2,6 +2,7 @@
   const script = document.currentScript,
     demo = script?.dataset.aftershock === "demo";
   if (demo && !script.isConnected) return;
+  const demoTokens = demo ? JSON.parse(script.dataset.tokens || "[]") : [];
   const client = globalThis.aftershockClient;
   const pump = !demo && client.isPump(location.hostname);
   let base = demo ? location.origin : client.base,
@@ -172,7 +173,10 @@
     box.hidden = !address;
     if (!address) return;
     badge.textContent = "";
-    main.replaceChildren(div("pad", "Resolving " + short(address) + "…"));
+    const demoSymbol = demoTokens.find((token) => token.mint === address)?.symbol;
+    main.replaceChildren(
+      div("pad", "Resolving " + (demoSymbol || short(address)) + "…"),
+    );
     let fixture;
     const send = (path, body) =>
       demo
@@ -216,7 +220,7 @@
       const { snapshot: s } = await api("live/load", input);
       if (signal.aborted) return;
       if (s.mint !== mint) throw Error("Token changed. Refresh analysis.");
-      const symbol = s.symbol || identity.symbol || short(mint);
+      const symbol = s.symbol || identity.symbol || demoSymbol || short(mint);
       const pool = primaryPool.poolAddress;
       const quote =
         primaryPool.quoteSymbol ||
@@ -996,11 +1000,12 @@
         }
       }
     } catch (e) {
-      if (!signal.aborted)
-        main.replaceChildren(
-          div("error", e.message),
-          btn("Retry", () => start(address)),
-        );
+      if (signal.aborted) return;
+      if (demo) emit("load-error", address);
+      main.replaceChildren(
+        div("error", e.message),
+        btn("Retry", () => start(address)),
+      );
     }
   }
   function openPanel(event) {
@@ -1024,6 +1029,7 @@
       routeObserver?.disconnect();
       window.navigation?.removeEventListener("currententrychange", sync);
       window.removeEventListener("popstate", sync);
+      if (demo) window.removeEventListener("as:token", sync);
       window.removeEventListener("resize", fit);
       emit("project", null);
       return;
@@ -1038,7 +1044,8 @@
   }
   let timer, routeObserver;
   function init() {
-    if (!demo) window.addEventListener("keydown", openPanel);
+    if (demo) window.addEventListener("as:token", sync);
+    else window.addEventListener("keydown", openPanel);
     if (pump) {
       // Chrome fires currententrychange for pushState and replaceState across worlds.
       window.navigation?.addEventListener("currententrychange", sync);

@@ -5,8 +5,8 @@ import { Activity, ArrowLeft, ChartCandlestick } from "lucide-react";
 import styles from "./demo.module.css";
 
 const tokens = [
-  "2hLvoft3xug6DCKFoZvdoc3FcVvUn3iFmk7LMg1rBAGS",
-  "6n4ev4EuFt4E782kJm4kg4D1ENVJmPCzwSA9WiqaGrHh",
+  { symbol: "GME", mint: "2hLvoft3xug6DCKFoZvdoc3FcVvUn3iFmk7LMg1rBAGS" },
+  { symbol: "Max", mint: "6n4ev4EuFt4E782kJm4kg4D1ENVJmPCzwSA9WiqaGrHh" },
 ];
 type Bar = {
   t: number;
@@ -19,7 +19,7 @@ type Bar = {
 type Snapshot = {
   s: {
     mint: string;
-    symbol: string;
+    symbol?: string;
     candles: Bar[];
     supply: string;
     marketCapQuote: string;
@@ -43,22 +43,29 @@ type Host = Window & { tradingViewApi?: unknown };
 
 export default function Demo() {
   const mount = useRef<HTMLDivElement>(null);
-  const [token, setToken] = useState(tokens[0]),
+  const [token, setToken] = useState(""),
     [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [failed, setFailed] = useState(false);
   const [cap, setCap] = useState(true),
     [usd, setUsd] = useState(true),
     [frame, setFrame] = useState(5);
   const [shapes, setShapes] = useState<Shape[]>([]);
   useEffect(() => {
     const root = mount.current!;
-    const change = () =>
-      setToken(new URL(location.href).searchParams.get("token") || tokens[0]);
-    if (!new URL(location.href).searchParams.get("token"))
-      history.replaceState(null, "", "?token=" + tokens[0]);
+    const change = () => {
+      const mint = new URL(location.href).searchParams.get("token");
+      if (!mint) history.replaceState(null, "", "?token=" + tokens[0].mint);
+      setToken(mint || tokens[0].mint);
+      window.dispatchEvent(new Event("as:token"));
+    };
     change();
-    const read = (e: Event) =>
+    const read = (e: Event) => {
+      setFailed(false);
       setSnapshot(JSON.parse((e as CustomEvent).detail));
+    };
+    const fail = () => setFailed(true);
     window.addEventListener("as:snapshot", read);
+    window.addEventListener("as:load-error", fail);
     window.addEventListener("popstate", change);
     let stopped = false;
     const load = (files: string[]) => {
@@ -67,7 +74,9 @@ export default function Demo() {
       const script = document.createElement("script");
       script.src = "/overlay-demo/assets/" + name + ".js";
       script.dataset.aftershock = "demo";
+      if (name === "content") script.dataset.tokens = JSON.stringify(tokens);
       script.onload = () => load(files);
+      script.onerror = fail;
       root.append(script);
     };
     load(["client", "fixtures", "bridge", "content"]);
@@ -75,16 +84,18 @@ export default function Demo() {
       stopped = true;
       root.replaceChildren();
       window.removeEventListener("as:snapshot", read);
+      window.removeEventListener("as:load-error", fail);
       window.removeEventListener("popstate", change);
     };
   }, []);
-  const s = snapshot?.s;
+  const s = snapshot?.s.mint === token ? snapshot.s : undefined;
+  const symbol = tokens.find((item) => item.mint === token)?.symbol || s?.symbol;
   const dollar =
     usd && Number(s?.marketCapUsd) > 0 && Number(s?.marketCapQuote) > 0;
   const factor =
     (cap ? Number(s?.supply) : 1) *
     (dollar ? Number(s?.marketCapUsd) / Number(s?.marketCapQuote) : 1);
-  const currency = dollar ? "USD" : snapshot?.quote;
+  const currency = dollar || (!s && usd) ? "USD" : snapshot?.quote || "Quote";
   const bars = useMemo(() => {
     const bars: Bar[] = [];
     for (const c of s?.candles || []) {
@@ -175,16 +186,18 @@ export default function Demo() {
         </Link>
         <span>Chart preview</span>
         <nav>
-          {tokens.map((m, i) => (
+          {tokens.map(({ mint: m, symbol }) => (
             <button
               key={m}
               aria-pressed={m === token}
               onClick={() => {
+                if (m === token) return;
                 history.pushState(null, "", "?token=" + m);
                 setToken(m);
+                window.dispatchEvent(new Event("as:token"));
               }}
             >
-              {i ? "6n4ev…GrHh" : "SAN"}
+              {symbol}
             </button>
           ))}
         </nav>
@@ -193,9 +206,9 @@ export default function Demo() {
       <article>
         <div className={styles.info}>
           <Activity color="#bea3ff" />
-          <strong>{s?.symbol || token.slice(0, 6)}</strong>
-          <span>{s?.primaryPool.dex} · Solana</span>
-          {snapshot?.fixture && <em>Sample data</em>}
+          <strong>{symbol || "Solana token"}</strong>
+          <span>{s ? s.primaryPool.dex + " · Solana" : "Solana"}</span>
+          {s && snapshot?.fixture && <em>Sample data</em>}
         </div>
         <section>
           <nav>
@@ -303,7 +316,16 @@ export default function Demo() {
                 )}
               </svg>
             ) : (
-              <p>Waiting for market data…</p>
+              <p role="status">
+                {failed || s ? (
+                  <>
+                    Market data unavailable.{" "}
+                    <button onClick={() => location.reload()}>Retry</button>
+                  </>
+                ) : (
+                  `Loading ${symbol || "token"} market data…`
+                )}
+              </p>
             )}
           </div>
         </section>

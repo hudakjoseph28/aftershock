@@ -50,32 +50,31 @@ const steps = [
 ] as const;
 
 function Preview() {
+  // Max, Dec 31 2026, 12:27 PM ET. The eight projected candles from
+  // /v1/what-if (top-5-holders, 10000 bps) are contiguous with no wicks.
   const prices = [
-    292, 284, 293, 273, 253, 264, 259, 241, 229, 237, 217, 197, 206, 192, 198,
-    214, 207, 225, 216, 201, 186, 194, 168, 148, 156, 142, 124, 138, 129, 110,
-    89, 104, 95, 111, 125, 118, 135, 122, 99, 105, 81, 57, 70, 62, 78, 94, 83,
-    67, 74, 57, 40,
+    0.00005684,
+    0.000049920338362984,
+    0.000043000676725969,
+    0.000036081015088953,
+    0.000029161353451938,
+    0.000022241691814923,
+    0.000015322030177907,
+    0.000008402368540892,
+    0.000001482706903876,
   ];
+  const y = (price: number) => 340 - (price / prices[0]) * 320;
   return (
-    <div className="preview" aria-hidden="true">
-      <svg viewBox="0 0 550 360" width="100%">
-        {prices.slice(1).map((end, i) => {
-          const start = prices[i],
-            x = 10 + i * 11;
-          return (
-            <g key={i} stroke={end < start ? "#46d2a8" : "#fa687f"}>
-              <path
-                d={`M${x} ${Math.min(start, end) - 4 - ((i * 7) % 13)} V${Math.max(start, end) + 5 + ((i * 5) % 11)}`}
-              />
-              <path strokeWidth="7" d={`M${x} ${start} V${end}`} />
-              <path
-                opacity=".17"
-                strokeWidth="7"
-                d={`M${x} 360 v-${Math.abs(end - start) * 2 + ((i * 9) % 20)}`}
-              />
-            </g>
-          );
-        })}
+    <div className="preview">
+      <svg aria-hidden="true" viewBox="0 0 550 360" width="100%">
+        {prices.slice(1).map((end, i) => (
+          <path
+            key={i}
+            stroke="#fa687f"
+            strokeWidth="40"
+            d={`M${51 + i * 64} ${y(prices[i])} V${y(end)}`}
+          />
+        ))}
       </svg>
       <div className="example">
         <div className="row">
@@ -84,19 +83,17 @@ function Preview() {
           <Minus size={15} />
         </div>
         <div className="between">
-          <b>SAN</b>
-          <small>Sample data</small>
+          <b>Max</b>
+          <small>Captured Dec 31, 12:27 PM ET</small>
         </div>
         Simulate a sell
         <div className="presets">
-          <span>Top 5</span>
-          <span>Top 10</span>
-          <span>5% supply</span>
+          <span>Top 5 holders sell</span>
         </div>
         <div className="between">
-          Market cap impact <b>−28.4%</b>
+          Market cap impact <b>−97.39%</b>
         </div>
-        <small>$1.25M → $895K</small>
+        <small>$3.31M → $86.2K</small>
       </div>
     </div>
   );

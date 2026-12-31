@@ -8,10 +8,10 @@ globalThis.aftershockFixture = (address) => {
     (m) => m === address || m.toLowerCase() === address,
   );
   if (!mint) return;
-  const san = mint === samples[0],
-    symbol = san ? "SAN" : "6n4ev",
-    price = san ? 0.0000125 : 0.0000328;
-  let seed = san ? 31 : 94;
+  const gme = mint === samples[0],
+    symbol = gme ? "GME" : "Max",
+    price = gme ? 0.0000125 : 0.0000328;
+  let seed = gme ? 31 : 94;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const key = () =>
     "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.floor(random() * 12)] +
@@ -23,7 +23,7 @@ globalThis.aftershockFixture = (address) => {
         ],
     ).join("");
   const poolAddress = key(),
-    quoteMethod = san ? "dbc" : "aggregator",
+    quoteMethod = gme ? "dbc" : "aggregator",
     now = Math.floor(Date.now() / 1000);
   const identity = {
     mint,
@@ -32,7 +32,7 @@ globalThis.aftershockFixture = (address) => {
     quoteMethod,
     primaryPool: {
       poolAddress,
-      dex: san ? "Meteora DBC" : "PumpSwap",
+      dex: gme ? "Meteora DBC" : "PumpSwap",
       quoteSymbol: "SOL",
       quoteMint: "So11111111111111111111111111111111111111112",
     },
@@ -177,7 +177,7 @@ globalThis.aftershockFixture = (address) => {
       case "safe-size":
         return {
           mint,
-          maxBuySol: san ? "18.4" : "7.2",
+          maxBuySol: gme ? "18.4" : "7.2",
           maxExitSlippageBps: 500,
           limitingScenario: "after-top-5-twap",
         };
@@ -213,7 +213,7 @@ globalThis.aftershockFixture = (address) => {
             ? 5e7
             : selected.reduce((s, h) => s + Number(h.amount), 0) *
               (mode === "partial" ? partialShareBps / 10000 : 1);
-        const reserve = san ? 6e8 : 4e8,
+        const reserve = gme ? 6e8 : 4e8,
           ratio = (reserve / (reserve + amount)) ** 2;
         const end = price * ratio,
           quoteOut = ((price * amount * reserve) / (reserve + amount)).toFixed(
