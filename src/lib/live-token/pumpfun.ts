@@ -43,10 +43,10 @@ export function decodePumpfunCurve(
 export async function readPumpfunCurveAccount(
   address: string,
 ): Promise<PumpfunCurve | null> {
-  const connection = await ensureMainnet();
-  const info = await withRpcRetry(() =>
-    connection.getAccountInfo(new PublicKey(address)),
-  );
+  const info = await withRpcRetry(async () => {
+    const connection = await ensureMainnet();
+    return connection.getAccountInfo(new PublicKey(address));
+  });
   if (!info || info.owner.toBase58() !== PUMPFUN_PROGRAM_ID) {
     return null;
   }

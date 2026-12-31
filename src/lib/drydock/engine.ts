@@ -214,6 +214,15 @@ export class DbcDrydockEngine implements DrydockEngine {
         anySolanaMintOrPair: true,
         heliusConfigured: Boolean(process.env.HELIUS_API_KEY?.trim()),
         corsChromeExtension: true,
+        corsHostedSite: true,
+        whatIfModes: ["instant", "twap", "partial"],
+        nonSellerExclusions: true,
+        sellLikelihood: true,
+        safeSize: true,
+        sellAlertStream: true,
+        health: true,
+        rateLimit: true,
+        configEnvOnly: true,
       },
     });
   }

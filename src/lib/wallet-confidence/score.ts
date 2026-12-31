@@ -3,6 +3,18 @@ import {
   WALLET_CONFIDENCE_WEIGHTS,
   type WalletConfidenceFactorId,
 } from "./weights";
+import {
+  costBasisFactor,
+  linkedClustersFactor,
+  sellHistoryFactor,
+  sellLikelihoodFactor,
+} from "@/lib/sell-likelihood/confidence-factors";
+import type {
+  CostBasis,
+  LinkedCluster,
+  SellHistory,
+} from "@/lib/sell-likelihood/types";
+import type { ExclusionKind } from "@/lib/live-token/contract";
 
 export interface ConfidenceFactor {
   id: WalletConfidenceFactorId;
@@ -13,8 +25,18 @@ export interface ConfidenceFactor {
 export interface ScoredWallet {
   wallet: string;
   score: number | null;
-  scoreStatus: "ok" | "insufficient-data";
+  scoreStatus: "ok" | "insufficient-data" | "excluded";
+  label?: string | null;
+  exclusionKind?: ExclusionKind | null;
+  excludedFromSellImpact?: boolean;
   factors: ConfidenceFactor[];
+  costBasis?: CostBasis;
+  unrealizedPnlMultiple?: number | null;
+  sellHistory?: SellHistory;
+  fundingSource?: import("@/lib/sell-likelihood/types").FundingSource;
+  linkedClusters?: LinkedCluster[];
+  sellLikelihood?: number | null;
+  sellLikelihoodReasons?: string[];
 }
 
 export interface ConcentrationInput {
@@ -60,6 +82,13 @@ export interface WalletFactorInputs {
   fundingSource: FundingInput;
   recentSelling: RecentSellingInput;
   recyclingProceeds: RecyclingInput;
+  costBasis?: {
+    costBasis: CostBasis;
+    unrealizedPnlMultiple: number | null;
+  };
+  sellHistory?: SellHistory;
+  linkedClusters?: LinkedCluster[] | null;
+  sellLikelihood?: number | null;
 }
 
 function clampDeduction(value: number, max: number): number {
@@ -290,20 +319,39 @@ export function scoreWallet(inputs: WalletFactorInputs): ScoredWallet {
     fundingFactor(inputs.fundingSource),
     recentSellingFactor(inputs.recentSelling),
     recyclingFactor(inputs.recyclingProceeds),
+    costBasisFactor(
+      inputs.costBasis ?? {
+        costBasis: {
+          status: "unknown",
+          quotePerToken: null,
+          quoteAsset: "SOL",
+          method: null,
+        },
+        unrealizedPnlMultiple: null,
+      },
+    ),
+    sellHistoryFactor(
+      inputs.sellHistory ?? {
+        status: "unknown",
+        hasSold: null,
+        soldShareBps: null,
+        soldAmount: null,
+        sellCount: null,
+      },
+    ),
+    linkedClustersFactor(
+      inputs.linkedClusters === undefined ? null : inputs.linkedClusters,
+    ),
+    sellLikelihoodFactor(
+      inputs.sellLikelihood === undefined ? null : inputs.sellLikelihood,
+    ),
   ];
   const byId = new Map(factors.map((factor) => [factor.id, factor]));
   const ordered = WALLET_CONFIDENCE_FACTOR_IDS.map(
     (id) => byId.get(id)!,
   );
-  // Optional evidence (cost basis, funding source, SOL-flow trace) is often
-  // unavailable without deeper tracing. Missing optional evidence used to null
-  // the score for ordinary top holders. Only return null when the wallet's
-  // position in this token itself is unknown; otherwise score the known factors.
-  const concentrationUnknown =
-    byId.get("concentration")?.points === null ||
-    byId.get("concentration")?.points === undefined;
   const unknownCount = ordered.filter((factor) => factor.points === null).length;
-  if (concentrationUnknown && unknownCount >= 3) {
+  if (unknownCount >= 3) {
     return {
       wallet: inputs.wallet,
       score: null,

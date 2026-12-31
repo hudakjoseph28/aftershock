@@ -1,9 +1,11 @@
 import type {
+  ExcludedHolder,
   LiveCreator,
   LiveHolder,
   LiveTokenSnapshot,
   SuspectedBundle,
 } from "./contract";
+import { excludedRowsFromInventory, stampSellableHolder } from "./exclusions";
 import { supplyShareBps } from "./amounts";
 import { buildHolderGroups } from "./groups";
 import type { LiveTokenFreshness, SectionFreshness } from "./types";
@@ -20,6 +22,7 @@ export interface LiveEnrichment {
   supplyAtoms: string;
   holders: LiveHolder[];
   inventory: LiveHolder[];
+  excluded?: ExcludedHolder[];
   holderGroups: LiveTokenSnapshot["holderGroups"];
   creator: LiveCreator;
   suspectedBundles: SuspectedBundle[];
@@ -129,7 +132,9 @@ export function applyEnrichment(
 
   const snapshot: LiveTokenSnapshot = {
     ...bundle.snapshot,
-    holders: enrichment.holders,
+    holders: enrichment.holders.map((row) => stampSellableHolder(row)),
+    excluded:
+      enrichment.excluded ?? excludedRowsFromInventory(enrichment.inventory),
     holderGroups,
     creator: withCreatorHolding(
       enrichment.creator,

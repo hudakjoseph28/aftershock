@@ -3,7 +3,12 @@
  * and keeps only what-if pool pinning, reserve fill, and seller-market shape.
  */
 import { PublicKey } from "@solana/web3.js";
-import { USDC_MINT, WRAPPED_SOL_MINT } from "@/lib/live-token/constants";
+import {
+  DAMM_V2_PROGRAM_ID,
+  DBC_PROGRAM_ID,
+  USDC_MINT,
+  WRAPPED_SOL_MINT,
+} from "@/lib/live-token/constants";
 import {
   lookupPair,
   orientedPool,
@@ -15,6 +20,7 @@ import {
   readPumpfunCurveForMint,
 } from "@/lib/live-token/pumpfun";
 import { resolveLiveAddress } from "@/lib/live-token/resolve";
+import { ensureMainnet, withRpcRetry } from "@/lib/live-token/rpc";
 import type { ResolvedLiveMarket } from "@/lib/live-token/types";
 import { failAs } from "./errors";
 import type {
@@ -93,6 +99,46 @@ function poolsFromMarket(
   return pools.map((pool) =>
     pool.poolAddress === primary.poolAddress ? { ...pool, ...primary } : pool,
   );
+}
+
+async function venueFromPoolOwner(
+  poolAddress: string,
+): Promise<"dbc" | "damm-v2" | undefined> {
+  try {
+    const info = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getAccountInfo(new PublicKey(poolAddress));
+    });
+    const owner = info?.owner.toBase58();
+    if (owner === DBC_PROGRAM_ID) return "dbc";
+    if (owner === DAMM_V2_PROGRAM_ID) return "damm-v2";
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+async function fillMissingReserves(
+  mint: string,
+  pool: ResolvedPool,
+): Promise<ResolvedPool> {
+  if (pool.baseReserveUi && pool.quoteReserveUi) {
+    return pool;
+  }
+  try {
+    const looked = await lookupPair(pool.poolAddress);
+    if (!looked) return pool;
+    const filled = fromDiscovered(looked, mint);
+    return {
+      ...pool,
+      priceNative: pool.priceNative ?? filled.priceNative,
+      baseReserveUi: pool.baseReserveUi ?? filled.baseReserveUi,
+      quoteReserveUi: pool.quoteReserveUi ?? filled.quoteReserveUi,
+      liquidityUsd: pool.liquidityUsd || filled.liquidityUsd,
+    };
+  } catch {
+    return pool;
+  }
 }
 
 async function fillPumpReserves(
@@ -240,6 +286,7 @@ export async function resolveWhatIfAddress(
     primary = pinned;
   }
   primary = await fillPumpReserves(market.mint, primary, mintMeta.decimals);
+  primary = await fillMissingReserves(market.mint, primary);
 
   // Curve pools (DBC / DAMM v2) often have no Dexscreener reserves or price.
   // Fill them from the pool state so the local constant-product fallback has
@@ -277,7 +324,7 @@ export async function resolveWhatIfAddress(
   const meteoraVenue =
     market.activeVenue === "dbc" || market.activeVenue === "damm-v2"
       ? market.activeVenue
-      : undefined;
+      : await venueFromPoolOwner(primary.poolAddress);
 
   const liveMarket: ResolvedLiveMarket = {
     ...market,

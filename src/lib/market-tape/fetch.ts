@@ -1,4 +1,4 @@
-import { readFreshCache, writeCache } from "@/lib/live-token/cache";
+import { readCache, readFreshCache, writeCache } from "@/lib/live-token/cache";
 import { fetchJson } from "@/lib/live-token/rpc";
 import type { ResolvedLiveMarket, SectionFreshness } from "@/lib/live-token/types";
 import {
@@ -18,10 +18,16 @@ interface GeckoPoolRow {
 }
 
 async function geckoJson(url: string): Promise<unknown> {
-  const response = await fetchJson(url, {
+  const request = {
     timeoutMs: 10_000,
     headers: { accept: "application/json" },
-  });
+  };
+  let response = await fetchJson(url, request);
+  if (response.status === 429) {
+    const waitMs = Math.min(Math.max(response.retryAfterMs ?? 800, 400), 2_000);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    response = await fetchJson(url, request);
+  }
   if (response.status === 429) {
     throw new Error("GeckoTerminal trade tape HTTP 429.");
   }
@@ -64,10 +70,18 @@ async function fetchPoolTrades(
   if (fresh) {
     return fresh.value;
   }
-  const body = await geckoJson(`${GECKO_POOL_TRADES_BASE}/${poolAddress}/trades`);
-  const trades = parseGeckoTrades(body, mint, poolAddress);
-  writeCache(cacheKey, trades, "geckoterminal-trades");
-  return trades;
+  try {
+    const body = await geckoJson(`${GECKO_POOL_TRADES_BASE}/${poolAddress}/trades`);
+    const trades = parseGeckoTrades(body, mint, poolAddress);
+    writeCache(cacheKey, trades, "geckoterminal-trades");
+    return trades;
+  } catch (error) {
+    const stale = readCache<TapeTrade[]>(cacheKey, 24 * 60 * 60_000);
+    if (stale?.value.length) {
+      return stale.value;
+    }
+    throw error;
+  }
 }
 
 function uniquePools(addresses: Array<string | undefined>): string[] {

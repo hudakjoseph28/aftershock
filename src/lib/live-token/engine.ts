@@ -2,7 +2,7 @@ import { type EngineMeta } from "./contract";
 import { LIVE_TOKEN_DISCLAIMER } from "./constants";
 
 export const LIVE_TOKEN_ENGINE: EngineMeta = {
-  contractVersion: "1.1.0",
+  contractVersion: "1.2.0",
   quoteKind: "live",
   disclaimer: LIVE_TOKEN_DISCLAIMER,
   fakeMoney: true,

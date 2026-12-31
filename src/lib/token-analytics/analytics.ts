@@ -20,6 +20,16 @@ import { loadMarketContext, readWalletBag } from "@/lib/market-tape/market";
 import { asDecimal, asNumber, clampInt } from "@/lib/market-tape/numbers";
 import type { TapeTrade } from "@/lib/market-tape/types";
 import { computeWalletFlow, type WalletFlow } from "./pnl";
+import {
+  excludedRowsFromInventory,
+  sellableHolders,
+} from "@/lib/live-token/exclusions";
+import type { ExcludedHolder, ExclusionKind } from "@/lib/live-token/contract";
+import {
+  applySellLikelihoodFields,
+  loadSellLikelihoodForMarket,
+  type SellLikelihoodFields,
+} from "@/lib/sell-likelihood";
 
 export interface TokenAnalyticsRequest {
   mint: string;
@@ -59,19 +69,25 @@ export interface TokenAnalyticsResponse {
   priceQuote: string;
   excludedInventory: Array<{
     owner: string;
+    reason?: string;
     label?: string;
     tokenAmount: string;
     supplyShareBps: number;
   }>;
+  excluded?: ExcludedHolder[];
   volume: VolumeBreakdown;
   wallets: WalletFlow[];
-  topHolders: Array<{
-    wallet: string;
-    amount: string;
-    supplyShareBps: number;
-    label: string | null;
-    isPoolInventory: boolean;
-  }>;
+  topHolders: Array<
+    {
+      wallet: string;
+      amount: string;
+      supplyShareBps: number;
+      label: string | null;
+      isPoolInventory: boolean;
+      exclusionKind?: ExclusionKind | null;
+      excludedFromSellImpact?: boolean;
+    } & Partial<SellLikelihoodFields>
+  >;
   topHolderSells: HolderSellImpact[];
   tapeTradeCount: number;
   tapePools: string[];
@@ -113,8 +129,13 @@ function volumeOf(trades: TapeTrade[]): VolumeBreakdown {
   };
 }
 
-function sellableHolders(holders: LiveHolder[]): LiveHolder[] {
-  return holders.filter((row) => row.isPoolInventory === false);
+function rankedHolders(
+  holders: LiveHolder[],
+  inventory: LiveHolder[],
+): LiveHolder[] {
+  return [...holders, ...inventory].sort(
+    (a, b) => b.supplyShareBps - a.supplyShareBps,
+  );
 }
 
 export async function loadTokenAnalytics(
@@ -146,6 +167,19 @@ export async function loadTokenAnalytics(
   );
 
   const holders = sellableHolders(context.value.holders.holders);
+  const ranked = rankedHolders(holders, context.value.holders.inventory);
+  const excluded = excludedRowsFromInventory(context.value.holders.inventory);
+  let holderSignals = new Map<string, SellLikelihoodFields>();
+  try {
+    holderSignals = await loadSellLikelihoodForMarket({
+      market: context.value.market,
+      priceQuote: context.value.pool.pool.price,
+      holders: context.value.holders.holders,
+      decimals: context.value.pool.decimals,
+    });
+  } catch {
+    holderSignals = new Map();
+  }
   const tapeWallets = new Map<string, TapeTrade[]>();
   for (const trade of tape.trades) {
     const list = tapeWallets.get(trade.wallet) ?? [];
@@ -250,19 +284,34 @@ export async function loadTokenAnalytics(
     priceQuote: context.value.pool.pool.price,
     excludedInventory: context.value.holders.inventory.map((row) => ({
       owner: row.owner,
+      reason: row.exclusionReason ?? row.exclusionKind ?? row.label,
       label: row.label,
       tokenAmount: row.amount,
       supplyShareBps: row.supplyShareBps,
     })),
+    excluded,
     volume: volumeOf(tape.trades),
     wallets,
-    topHolders: holders.slice(0, topHolderLimit).map((holder) => ({
-      wallet: holder.owner,
-      amount: holder.amount,
-      supplyShareBps: holder.supplyShareBps,
-      label: holder.label ?? null,
-      isPoolInventory: holder.isPoolInventory,
-    })),
+    topHolders: ranked.slice(0, topHolderLimit).map((holder) => {
+      const excludedRow = holder.excludedFromSellImpact === true;
+      const base = {
+        wallet: holder.owner,
+        amount: holder.amount,
+        supplyShareBps: holder.supplyShareBps,
+        label: holder.label ?? null,
+        isPoolInventory: holder.isPoolInventory,
+        exclusionKind: holder.exclusionKind ?? null,
+        excludedFromSellImpact: excludedRow,
+      };
+      if (excludedRow) {
+        return {
+          ...base,
+          sellLikelihood: null,
+          sellLikelihoodReasons: [],
+        };
+      }
+      return applySellLikelihoodFields(base, holderSignals.get(holder.owner));
+    }),
     topHolderSells,
     tapeTradeCount: tape.trades.length,
     tapePools: tape.poolAddresses,

@@ -31,10 +31,16 @@ export interface LoadedPool {
   freshness: SectionFreshness;
 }
 
-const mintInfoCache = new Map<
-  string,
-  { decimals: number; supply: bigint; programId: PublicKey }
->();
+const mintInfoGlobal = globalThis as typeof globalThis & {
+  __aftershockMintInfoCache?: Map<
+    string,
+    { decimals: number; supply: bigint; programId: PublicKey }
+  >;
+};
+const mintInfoCache =
+  mintInfoGlobal.__aftershockMintInfoCache ??
+  new Map<string, { decimals: number; supply: bigint; programId: PublicKey }>();
+mintInfoGlobal.__aftershockMintInfoCache = mintInfoCache;
 
 async function mintInfo(mint: string): Promise<{
   decimals: number;

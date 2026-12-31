@@ -66,7 +66,12 @@ async function buildSession(
   }
   const dbc = await getDbcClient();
   const connection = await ensureMainnet();
-  const slot = await connection.getSlot();
+  let slot = 0;
+  try {
+    slot = await connection.getSlot();
+  } catch {
+    slot = 0;
+  }
 
   let dbcConfig: DbcQuoteConfig;
   let dbcPool: DbcVirtualPool;
@@ -184,8 +189,13 @@ function uiAmountToAtoms(amount: string, decimals: number): bigint {
 async function buildGenericSession(
   snapshot: LiveTokenSnapshot,
 ): Promise<{ session: SimSession; slot: number }> {
-  const connection = await ensureMainnet();
-  const slot = await connection.getSlot();
+  let slot = 0;
+  try {
+    const connection = await ensureMainnet();
+    slot = await connection.getSlot();
+  } catch {
+    slot = 0;
+  }
   const quoteDecimals =
     snapshot.pool.quoteMint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
       ? 6
@@ -290,9 +300,9 @@ export async function loadLiveSession(
     if (previous) {
       built = { session: previous.session, slot: previous.slot };
     } else {
-      built = await buildGenericSession(loaded.value.snapshot).catch(() => {
-        throw error;
-      });
+      // The HTTP load route only needs the snapshot. A session rebuild miss
+      // must not turn a loaded pool into an error.
+      built = await buildGenericSession(loaded.value.snapshot);
     }
   }
   const entry = {

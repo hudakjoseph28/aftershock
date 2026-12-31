@@ -17,6 +17,9 @@ import { createHistoryClient } from "./history";
 import { suspectedLinksForWallet } from "./links";
 import { loadAnalyticsMarket } from "./market";
 import { resolveLiveAddress } from "@/lib/live-token/resolve";
+import { loadHolders } from "@/lib/live-token/holders";
+import { mintInfo } from "@/lib/live-token/pool";
+import { sellableHolders } from "@/lib/live-token/exclusions";
 import type { AnalyticsMarket, WalletAnalyticsResult as AnalyticsResult } from "./types";
 
 async function loadAnalyticsMarketLight(
@@ -65,7 +68,7 @@ const DISCLAIMER =
 
 function engineMeta(): EngineMeta {
   return {
-    contractVersion: "1.1.0",
+    contractVersion: "1.2.0",
     quoteKind: "dbc",
     disclaimer: DISCLAIMER,
     fakeMoney: true,
@@ -145,23 +148,53 @@ export async function loadWalletAnalytics(
 
   let wallets = normalized.value.wallets;
   if (!wallets && !deps.loadMarket) {
-    const cachedHolders = readCache<{ holders: LiveHolder[] }>(
-      `holders:v2:${market.value.mint}`,
-      24 * 60 * 60_000,
-    );
+    const cachedHolders =
+      readCache<{ holders: LiveHolder[] }>(
+        `holders:v3:${market.value.mint}`,
+        24 * 60 * 60_000,
+      ) ??
+      readCache<{ holders: LiveHolder[] }>(
+        `holders:v2:${market.value.mint}`,
+        24 * 60 * 60_000,
+      );
     const cached = (cachedHolders?.value.holders ?? []).filter(
-      (row) => row.isPoolInventory === false,
+      (row) => row.isPoolInventory === false && row.excludedFromSellImpact !== true,
     );
     if (cached.length > 0) {
       wallets = cached.slice(0, DEFAULT_TOP_HOLDERS).map((row) => row.owner);
     } else {
-      const loaded = await withDeadline(
-        loadAnalyticsMarket(normalized.value.address),
+      const resolved = await withDeadline(
+        resolveLiveAddress(normalized.value.address),
         deadline.remainingMs(),
         null,
       );
-      if (loaded?.ok) {
-        market = loaded;
+      if (resolved?.ok) {
+        try {
+          const info = await mintInfo(resolved.value.mint);
+          const loaded = await withDeadline(
+            loadHolders(resolved.value, info.decimals, info.supply),
+            deadline.remainingMs(),
+            null,
+          );
+          const sellable = sellableHolders(loaded?.holders ?? []);
+          if (sellable.length > 0) {
+            wallets = sellable
+              .slice(0, DEFAULT_TOP_HOLDERS)
+              .map((row) => row.owner);
+          }
+        } catch {
+          // Fall through to the full market context.
+        }
+      }
+      if (!wallets) {
+        const loaded = await withDeadline(
+          loadAnalyticsMarket(normalized.value.address),
+          deadline.remainingMs(),
+          null,
+        );
+        if (loaded?.ok) {
+          market = loaded;
+        }
       }
     }
   }

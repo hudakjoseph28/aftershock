@@ -1,6 +1,12 @@
 import type { CachedSection } from "./types";
 
-const store = new Map<string, CachedSection<unknown>>();
+const globalStore = globalThis as typeof globalThis & {
+  __aftershockLiveTokenCache?: Map<string, CachedSection<unknown>>;
+};
+const store =
+  globalStore.__aftershockLiveTokenCache ??
+  new Map<string, CachedSection<unknown>>();
+globalStore.__aftershockLiveTokenCache = store;
 
 export function readCache<T>(
   key: string,

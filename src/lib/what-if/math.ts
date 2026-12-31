@@ -81,6 +81,57 @@ export function percentMoveBps(before: string, after: string): number {
   return Math.round(((end - start) / start) * 10_000);
 }
 
+export function constantProductBuy(params: {
+  baseReserveAtoms: bigint;
+  quoteReserveAtoms: bigint;
+  amountInAtoms: bigint;
+  feeBps: number;
+}): { amountOutAtoms: bigint; baseAfter: bigint; quoteAfter: bigint } | null {
+  const { baseReserveAtoms, quoteReserveAtoms, amountInAtoms } = params;
+  if (
+    baseReserveAtoms <= ZERO ||
+    quoteReserveAtoms <= ZERO ||
+    amountInAtoms <= ZERO
+  ) {
+    return null;
+  }
+  const feeBps = Math.max(0, Math.min(9_999, Math.floor(params.feeBps)));
+  const amountInAfterFee =
+    (amountInAtoms * BigInt(10_000 - feeBps)) / BPS;
+  if (amountInAfterFee <= ZERO) {
+    return null;
+  }
+  const amountOutAtoms =
+    (amountInAfterFee * baseReserveAtoms) / (quoteReserveAtoms + amountInAfterFee);
+  if (amountOutAtoms <= ZERO || amountOutAtoms >= baseReserveAtoms) {
+    return null;
+  }
+  return {
+    amountOutAtoms,
+    baseAfter: baseReserveAtoms - amountOutAtoms,
+    quoteAfter: quoteReserveAtoms + amountInAtoms,
+  };
+}
+
+export function splitSoldAtoms(totalAtoms: bigint, chunkCount: number): bigint[] {
+  const count = Math.max(1, Math.floor(chunkCount));
+  if (totalAtoms <= ZERO) {
+    return Array.from({ length: count }, () => ZERO);
+  }
+  const base = totalAtoms / BigInt(count);
+  const chunks = Array.from({ length: count }, () => base);
+  chunks[count - 1] = totalAtoms - base * BigInt(count - 1);
+  return chunks;
+}
+
+export function splitShareBps(shareSoldBps: number, chunkCount: number): number[] {
+  const count = Math.max(1, Math.floor(chunkCount));
+  const base = Math.floor(shareSoldBps / count);
+  const shares = Array.from({ length: count }, () => base);
+  shares[count - 1] = shareSoldBps - base * (count - 1);
+  return shares;
+}
+
 export function constantProductSell(params: {
   baseReserveAtoms: bigint;
   quoteReserveAtoms: bigint;
@@ -144,6 +195,62 @@ export function projectCandles(params: {
       low,
       close,
       volumeQuote: i === 0 ? trimDecimal(params.quoteOut) : "0",
+      source: "projected",
+    });
+    previous = close;
+  }
+  return candles;
+}
+
+export function projectTwapCandles(params: {
+  priceBefore: string;
+  chunkPrices: string[];
+  chunkVolumes: string[];
+  candleCount: number;
+  startUnix: number;
+  durationMinutes: number;
+}): WhatIfCandle[] {
+  const count = Math.max(1, Math.min(24, Math.floor(params.candleCount)));
+  const durationSeconds = Math.max(60, Math.floor(params.durationMinutes) * 60);
+  const interval = Math.max(1, Math.floor(durationSeconds / count));
+  const prices = [params.priceBefore, ...params.chunkPrices];
+  const candles: WhatIfCandle[] = [];
+  let previous = params.priceBefore;
+  for (let i = 0; i < count; i += 1) {
+    const startProgress = i / count;
+    const endProgress = (i + 1) / count;
+    const startIdx = Math.min(
+      prices.length - 1,
+      Math.floor(startProgress * (prices.length - 1)),
+    );
+    const endIdx = Math.min(
+      prices.length - 1,
+      Math.max(startIdx, Math.ceil(endProgress * (prices.length - 1))),
+    );
+    const window = prices.slice(startIdx, endIdx + 1).map(Number);
+    const closeNum = Number(prices[endIdx]);
+    const close = uiNumberToDecimal(
+      Number.isFinite(closeNum) ? closeNum : Number(previous),
+    );
+    const open = previous;
+    const highNum = Math.max(Number(open), ...window.filter(Number.isFinite));
+    const lowNum = Math.min(Number(open), ...window.filter(Number.isFinite));
+    const chunkStart = Math.floor(startProgress * params.chunkVolumes.length);
+    const chunkEnd = Math.max(
+      chunkStart,
+      Math.ceil(endProgress * params.chunkVolumes.length),
+    );
+    let volume = 0;
+    for (let c = chunkStart; c < chunkEnd && c < params.chunkVolumes.length; c += 1) {
+      volume += Number(params.chunkVolumes[c]) || 0;
+    }
+    candles.push({
+      t: params.startUnix + i * interval,
+      open,
+      high: uiNumberToDecimal(highNum),
+      low: uiNumberToDecimal(lowNum),
+      close,
+      volumeQuote: trimDecimal(volume.toFixed(18)),
       source: "projected",
     });
     previous = close;

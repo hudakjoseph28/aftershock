@@ -1,5 +1,9 @@
 import { PublicKey } from "@solana/web3.js";
-import { ensureMainnet, withRpcRetry } from "@/lib/live-token/rpc";
+import {
+  ensureMainnet,
+  getSignaturesForAddress,
+  withRpcRetry,
+} from "@/lib/live-token/rpc";
 import { asNumber } from "@/lib/market-tape/numbers";
 import type { TapeTrade } from "@/lib/market-tape/types";
 import { LARGE_SELL_SOL } from "./weights";
@@ -21,21 +25,21 @@ async function solRecipientsAfterSell(
   sellUnix: number,
 ): Promise<{ recipients: string[]; traced: boolean }> {
   try {
-    const connection = await ensureMainnet();
-    const rows = await withRpcRetry(() =>
-      connection.getSignaturesForAddress(new PublicKey(wallet), { limit: 15 }),
-    );
+    const rows = await getSignaturesForAddress(new PublicKey(wallet), {
+      limit: 15,
+    });
     const recipients = new Set<string>();
     let parsedAny = false;
     let parsedCount = 0;
     for (const row of rows) {
       if (parsedCount >= 8) break;
       if ((row.blockTime ?? 0) + 5 < sellUnix) continue;
-      const tx = await withRpcRetry(() =>
-        connection.getParsedTransaction(row.signature, {
+      const tx = await withRpcRetry(async () => {
+        const connection = await ensureMainnet();
+        return connection.getParsedTransaction(row.signature, {
           maxSupportedTransactionVersion: 0,
-        }),
-      );
+        });
+      });
       if (!tx) continue;
       parsedAny = true;
       parsedCount += 1;

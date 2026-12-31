@@ -29,6 +29,24 @@ function highInputs(): WalletFactorInputs {
       recipientBoughtBack: false,
       linkedWalletBoughtBack: false,
     },
+    costBasis: {
+      costBasis: {
+        status: "estimated",
+        quotePerToken: "0.001",
+        quoteAsset: "SOL",
+        method: "average-observed-buys",
+      },
+      unrealizedPnlMultiple: 1,
+    },
+    sellHistory: {
+      status: "ok",
+      hasSold: false,
+      soldShareBps: 0,
+      soldAmount: "0",
+      sellCount: 0,
+    },
+    linkedClusters: [],
+    sellLikelihood: 0,
   };
 }
 
@@ -52,6 +70,31 @@ function concerningInputs(): WalletFactorInputs {
       status: "known",
       linkedWalletBoughtBack: true,
     },
+    costBasis: {
+      costBasis: {
+        status: "estimated",
+        quotePerToken: "0.00000410",
+        quoteAsset: "SOL",
+        method: "average-observed-buys",
+      },
+      unrealizedPnlMultiple: 3.05,
+    },
+    sellHistory: {
+      status: "ok",
+      hasSold: true,
+      soldShareBps: 3300,
+      soldAmount: "8250000",
+      sellCount: 2,
+    },
+    linkedClusters: [
+      {
+        id: "cluster-1",
+        kind: "same-block-buys",
+        wallets: [RISKY, "Linked11111111111111111111111111111111111"],
+        evidence: ["Both wallets bought FARTCOIN in slot 312000111."],
+      },
+    ],
+    sellLikelihood: 72,
   };
 }
 
@@ -78,7 +121,7 @@ describe("wallet confidence scoring", () => {
     assert.equal(scored.score, 100);
     assert.deepEqual(
       scored.factors.map((factor) => factor.points),
-      [0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
     assert.deepEqual(WALLET_CONFIDENCE_WEIGHTS, {
       concentration: 20,
@@ -87,6 +130,10 @@ describe("wallet confidence scoring", () => {
       fundingSource: 15,
       recentSelling: 15,
       recyclingProceeds: 10,
+      costBasis: 10,
+      sellHistory: 10,
+      linkedClusters: 10,
+      sellLikelihoodFactor: 10,
     });
   });
 
@@ -102,7 +149,14 @@ describe("wallet confidence scoring", () => {
     assert.equal(scored.factors.find((f) => f.id === "fundingSource")?.points, -8);
     assert.equal(scored.factors.find((f) => f.id === "recentSelling")?.points, -10);
     assert.equal(scored.factors.find((f) => f.id === "recyclingProceeds")?.points, -10);
-    assert.equal(scored.score, 32);
+    assert.equal(scored.factors.find((f) => f.id === "costBasis")?.points, -5);
+    assert.equal(scored.factors.find((f) => f.id === "sellHistory")?.points, -6);
+    assert.equal(scored.factors.find((f) => f.id === "linkedClusters")?.points, -10);
+    assert.equal(
+      scored.factors.find((f) => f.id === "sellLikelihoodFactor")?.points,
+      -7,
+    );
+    assert.equal(scored.score, 4);
     assert.ok((scored.score ?? 100) <= 39);
   });
 
@@ -120,7 +174,7 @@ describe("wallet confidence scoring", () => {
     assert.equal(scored.scoreStatus, "insufficient-data");
     assert.equal(
       scored.factors.filter((factor) => factor.points === null).length,
-      4,
+      8,
     );
     assert.equal(scored.factors.find((f) => f.id === "concentration")?.points, -2);
   });

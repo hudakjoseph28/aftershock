@@ -2,6 +2,7 @@ import type { DrydockResult, InputKind, QuoteMethod } from "./contract";
 import { fail, ok } from "./errors";
 import { loadTokenMetadata } from "./metadata";
 import { mintInfo } from "./pool";
+import { HOST_RESOLVE_CACHE_MS } from "@/lib/engine/cache";
 import { resolveLiveAddress } from "./resolve";
 
 export interface ResolveRequest {
@@ -32,7 +33,7 @@ export interface ResolveValue {
 }
 
 const resolveValueCache = new Map<string, { at: number; value: ResolveValue }>();
-const RESOLVE_VALUE_TTL_MS = 600_000;
+const RESOLVE_VALUE_TTL_MS = HOST_RESOLVE_CACHE_MS;
 const decimalsByMint = new Map<string, number>();
 
 export async function resolveAddress(

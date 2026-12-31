@@ -3,6 +3,12 @@ import {
   DEFAULT_POLL_INTERVAL_MS,
   MIN_POLL_INTERVAL_MS,
 } from "@/lib/live-token/constants";
+import {
+  peekRateLimit,
+  rateLimitClientKey,
+  rateLimitError,
+  rateLimitResponse,
+} from "@/lib/engine/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +17,12 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ address: string }> },
 ) {
+  const clientKey = rateLimitClientKey(request);
+  const alreadyLimited = peekRateLimit(clientKey);
+  if (!alreadyLimited.ok) {
+    return rateLimitResponse(request, alreadyLimited.retryAfterMs);
+  }
+
   const { address } = await context.params;
   const decoded = decodeURIComponent(address);
   const intervalParam = new URL(request.url).searchParams.get("intervalMs");
@@ -22,7 +34,18 @@ export async function GET(
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const send = async () => {
+      const send = async (checkLimit: boolean) => {
+        if (checkLimit) {
+          const limited = peekRateLimit(clientKey);
+          if (!limited.ok) {
+            controller.enqueue(
+              encoder.encode(
+                `event: error\ndata: ${JSON.stringify(rateLimitError(limited.retryAfterMs).error)}\n\n`,
+              ),
+            );
+            return false;
+          }
+        }
         const result = await loadLiveToken({ address: decoded });
         if (!result.ok) {
           controller.enqueue(
@@ -36,14 +59,14 @@ export async function GET(
         return true;
       };
 
-      const ok = await send();
+      const ok = await send(false);
       if (!ok) {
         controller.close();
         return;
       }
 
       const timer = setInterval(() => {
-        void send().then((alive) => {
+        void send(true).then((alive) => {
           if (!alive) {
             clearInterval(timer);
             controller.close();

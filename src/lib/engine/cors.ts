@@ -1,5 +1,7 @@
+import { aftershockConfig } from "./config";
+
 const ALLOW_METHODS = "GET, POST, OPTIONS";
-const ALLOW_HEADERS = "Content-Type";
+const ALLOW_HEADERS = "Content-Type, Last-Event-ID";
 
 export const CORS_ALLOW_METHODS = ALLOW_METHODS;
 export const CORS_ALLOW_HEADERS = ALLOW_HEADERS;
@@ -33,6 +35,13 @@ export function isChromeExtensionOrigin(origin: string): boolean {
   return origin.startsWith("chrome-extension://") && origin.length > "chrome-extension://".length;
 }
 
+function addLocalOrigins(origins: Set<string>, port: number): void {
+  for (const localHost of ["localhost", "127.0.0.1", "[::1]"]) {
+    origins.add(`http://${localHost}:${port}`);
+    origins.add(`https://${localHost}:${port}`);
+  }
+}
+
 export function websiteOrigins(request: Request): Set<string> {
   const origins = new Set<string>();
   const requestUrl = new URL(request.url);
@@ -44,18 +53,23 @@ export function websiteOrigins(request: Request): Set<string> {
     origins.add(`https://${host}`);
   }
 
-  for (const localHost of ["localhost", "127.0.0.1", "[::1]"]) {
-    origins.add(`http://${localHost}:3000`);
-    origins.add(`https://${localHost}:3000`);
+  const { port, corsAllowedOrigins, appUrl } = aftershockConfig();
+  addLocalOrigins(origins, 3000);
+  if (port !== 3000) {
+    addLocalOrigins(origins, port);
   }
 
-  for (const envName of ["APP_URL", "NEXT_PUBLIC_DRYDOCK_API_URL"] as const) {
-    const configured = process.env[envName]?.trim();
-    if (!configured) {
-      continue;
-    }
+  for (const origin of corsAllowedOrigins) {
+    origins.add(origin);
+  }
+  if (appUrl) {
+    origins.add(appUrl);
+  }
+
+  const publicApi = process.env.NEXT_PUBLIC_DRYDOCK_API_URL?.trim();
+  if (publicApi) {
     try {
-      origins.add(new URL(configured).origin);
+      origins.add(new URL(publicApi).origin);
     } catch {
       // Ignore a malformed configured origin; request matching still applies.
     }
@@ -71,7 +85,10 @@ export function isAllowedCorsOrigin(origin: string, request: Request): boolean {
   return websiteOrigins(request).has(origin);
 }
 
-export function corsHeadersForRequest(request: Request): Headers {
+export function corsHeadersForRequest(
+  request: Request,
+  options: { exposeRetryAfter?: boolean } = {},
+): Headers {
   const headers = new Headers();
   const origin = corsOriginFromHeader(request.headers.get("origin"));
   if (!origin || !isAllowedCorsOrigin(origin, request)) {
@@ -81,6 +98,9 @@ export function corsHeadersForRequest(request: Request): Headers {
   headers.set("Access-Control-Allow-Methods", ALLOW_METHODS);
   headers.set("Access-Control-Allow-Headers", ALLOW_HEADERS);
   headers.set("Vary", "Origin");
+  if (options.exposeRetryAfter) {
+    headers.set("Access-Control-Expose-Headers", "Retry-After");
+  }
   return headers;
 }
 

@@ -55,6 +55,7 @@ export type EngineErrorCode =
   | "no-pool"
   | "quote-failure"
   | "holders-unavailable"
+  | "rate-limited"
   | "not-dbc"
   | "unsupported-trigger"
   | "step-limit"
@@ -71,6 +72,7 @@ export interface EngineError {
   code: EngineErrorCode;
   message: string;
   field?: string;
+  retryAfterMs?: number;
 }
 
 export interface EngineMeta {
@@ -286,13 +288,79 @@ export interface PoolState {
   dammV2PoolAddress?: string;
 }
 
+export type ExclusionKind =
+  | "pool-vault"
+  | "lp-vault"
+  | "burn"
+  | "incinerator"
+  | "cex-hot-wallet"
+  | "streamflow-lock"
+  | "jupiter-lock"
+  | "meteora-lock"
+  | "pumpfun-bonding-curve"
+  | "program-owned"
+  | "locker"
+  | "vesting"
+  | "damm-vault"
+  | "curve-vault";
+
+export interface ExcludedHolder {
+  wallet: string;
+  owner: string;
+  amount: DecimalAmount;
+  supplyShareBps: number;
+  label: string;
+  exclusionKind: ExclusionKind;
+  reason: string;
+  excludedFromSellImpact: true;
+}
+
 export interface LiveHolder {
   owner: string;
+  wallet?: string;
   tokenAccount?: string;
   amount: DecimalAmount;
   supplyShareBps: number;
   label?: string;
   isPoolInventory: boolean;
+  exclusionKind?: ExclusionKind | null;
+  excludedFromSellImpact?: boolean;
+  exclusionReason?: string;
+  costBasis?: {
+    status: "estimated" | "unknown";
+    quotePerToken: string | null;
+    quoteAsset: string;
+    method: "average-observed-buys" | null;
+  };
+  unrealizedPnlMultiple?: number | null;
+  sellHistory?: {
+    status: "ok" | "unknown";
+    hasSold: boolean | null;
+    soldShareBps: number | null;
+    soldAmount: string | null;
+    sellCount: number | null;
+  };
+  fundingSource?: {
+    status: "known" | "unknown";
+    address: string | null;
+    kind:
+      | "creator"
+      | "top-holder"
+      | "cex"
+      | "mixer"
+      | "fresh-hop"
+      | "other"
+      | "unknown";
+    label: string | null;
+  };
+  linkedClusters?: Array<{
+    id: string;
+    kind: "shared-funder" | "same-block-buys" | "bundle";
+    wallets: string[];
+    evidence: string[];
+  }>;
+  sellLikelihood?: number | null;
+  sellLikelihoodReasons?: string[];
 }
 
 export interface LiveTokenSnapshot {
@@ -309,6 +377,7 @@ export interface LiveTokenSnapshot {
   candles: Candle[];
   holders: LiveHolder[];
   holderGroups: HolderGroup[];
+  excluded?: ExcludedHolder[];
   /** `mock` until the engine reads mainnet. */
   source: "mock" | "mainnet";
   quoteKind: QuoteKind;
@@ -390,6 +459,15 @@ export interface GetEngineInfoResponse {
     anySolanaMintOrPair: boolean;
     heliusConfigured: boolean;
     corsChromeExtension: boolean;
+    corsHostedSite?: boolean;
+    whatIfModes?: Array<"instant" | "twap" | "partial">;
+    nonSellerExclusions?: boolean;
+    sellLikelihood?: boolean;
+    safeSize?: boolean;
+    sellAlertStream?: boolean;
+    health?: boolean;
+    rateLimit?: boolean;
+    configEnvOnly?: boolean;
   };
 }
 

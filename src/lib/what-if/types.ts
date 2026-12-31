@@ -1,4 +1,4 @@
-export const WHAT_IF_CONTRACT_VERSION = "1.1.0";
+export const WHAT_IF_CONTRACT_VERSION = "1.2.0";
 
 export const WHAT_IF_DISCLAIMER =
   "Read-only analysis. No wallet, no signing, no trading, no automated exits.";
@@ -18,6 +18,8 @@ export type WhatIfInputKind =
   | "pumpfun-curve";
 
 export type WhatIfPreset = "top-5-holders" | "top-10-holders" | "supply-share";
+
+export type WhatIfMode = "instant" | "twap" | "partial";
 
 export type WhatIfErrorCode =
   | "invalid-request"
@@ -44,6 +46,12 @@ export interface WhatIfRequest {
   shareSoldBps?: number;
   candleCount?: number;
   poolAddress?: string;
+  mode?: WhatIfMode | string;
+  durationMinutes?: number;
+  chunkCount?: number;
+  absorbOrganicBuys?: boolean;
+  organicBuyLookbackSeconds?: number;
+  partialShareBps?: number;
 }
 
 export interface WhatIfSeller {
@@ -51,7 +59,12 @@ export interface WhatIfSeller {
   bag: string;
   soldAmount: string;
   soldShareOfSupplyBps: number;
+  label?: string | null;
+  exclusionKind?: import("@/lib/live-token/contract").ExclusionKind | null;
+  excludedFromSellImpact?: boolean;
 }
+
+export type WhatIfExcluded = import("@/lib/live-token/contract").ExcludedHolder;
 
 export interface WhatIfMarketSide {
   priceQuote: string;
@@ -69,6 +82,28 @@ export interface WhatIfCandle {
   source: "projected";
 }
 
+export interface WhatIfChunk {
+  index: number;
+  t: number;
+  soldAmount: string;
+  quoteOut: string;
+  organicBuyQuote: string;
+  priceAfter: string;
+}
+
+export interface OrganicBuyAbsorption {
+  status: "estimated" | "unknown";
+  lookbackSeconds: number;
+  buyQuotePerMinute: string;
+  quoteAsset: string;
+}
+
+export interface WhatIfCandlePaths {
+  instant: WhatIfCandle[];
+  twap: WhatIfCandle[];
+  partial: WhatIfCandle[];
+}
+
 export interface WhatIfValue {
   engine: WhatIfEngineMeta;
   mint: string;
@@ -78,6 +113,7 @@ export interface WhatIfValue {
   preset: WhatIfPreset | null;
   shareSoldBps: number;
   sellers: WhatIfSeller[];
+  excluded?: WhatIfExcluded[];
   before: WhatIfMarketSide;
   after: WhatIfMarketSide;
   percentMoveBps: number;
@@ -85,6 +121,14 @@ export interface WhatIfValue {
   quoteOut: string;
   quoteAsset: string;
   candles: WhatIfCandle[];
+  mode?: WhatIfMode;
+  durationMinutes?: number;
+  chunkCount?: number;
+  absorbOrganicBuys?: boolean;
+  partialShareBps?: number;
+  chunks?: WhatIfChunk[];
+  organicBuyAbsorption?: OrganicBuyAbsorption;
+  candlePaths?: WhatIfCandlePaths;
 }
 
 export interface WhatIfError {

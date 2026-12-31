@@ -72,6 +72,12 @@ describe("rugcheck holder parsing", () => {
       parsed.inventory.find((row) => row.tokenAccount === "locker-acct")?.label,
       "Locker",
     );
+    assert.equal(
+      parsed.inventory.find((row) => row.tokenAccount === "locker-acct")
+        ?.exclusionKind,
+      "locker",
+    );
+    assert.equal(parsed.holders[0]?.excludedFromSellImpact, false);
     assert.equal(parsed.holders.length, 1);
     assert.equal(parsed.holders[0]?.owner, "OwnerA");
     assert.equal(parsed.holders[0]?.amount, "75");

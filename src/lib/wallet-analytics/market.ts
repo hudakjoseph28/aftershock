@@ -128,10 +128,10 @@ async function mintMeta(mint: string): Promise<{
   symbol?: string;
 } | null> {
   try {
-    const connection = await ensureMainnet();
-    const parsed = await withRpcRetry(() =>
-      connection.getParsedAccountInfo(new PublicKey(mint)),
-    );
+    const parsed = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getParsedAccountInfo(new PublicKey(mint));
+    });
     const data = parsed.value?.data;
     if (!data || typeof data !== "object" || !("parsed" in data)) return null;
     const info = (
@@ -153,11 +153,10 @@ async function accountOwner(address: string): Promise<{
   exists: boolean;
 } | null> {
   try {
-    await ensureMainnet();
-    const connection = await ensureMainnet();
-    const info = await withRpcRetry(() =>
-      connection.getAccountInfo(new PublicKey(address)),
-    );
+    const info = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getAccountInfo(new PublicKey(address));
+    });
     if (!info) return { owner: "", exists: false };
     return { owner: info.owner.toBase58(), exists: true };
   } catch {

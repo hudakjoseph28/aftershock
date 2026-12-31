@@ -269,8 +269,17 @@ export async function discoverPools(mint: string): Promise<{
       // Keep Dexscreener rows when GeckoTerminal is rate-limited.
     }
   }
-  // The old 1.2s pause + second GeckoTerminal retry is gone: it added latency
-  // to every coin that neither source listed.
+  if (pools.length === 0) {
+    try {
+      const gecko = await geckoTokenPools(mint);
+      if (gecko.length > 0) {
+        sources.push("geckoterminal");
+        pools = gecko;
+      }
+    } catch {
+      // A second Gecko read covers a 429 on the first empty discovery.
+    }
+  }
   const oriented = pools.map((pool) => orientedPool(pool, mint));
   const seen = new Set<string>();
   const unique: DiscoveredPool[] = [];

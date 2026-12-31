@@ -1,12 +1,18 @@
 import { PublicKey } from "@solana/web3.js";
 import { readFreshCache, writeCache } from "@/lib/live-token/cache";
-import { ensureMainnet, fetchJson, withRpcRetry } from "@/lib/live-token/rpc";
+import {
+  ensureMainnet,
+  fetchJson,
+  getSignaturesForAddress,
+  withRpcRetry,
+} from "@/lib/live-token/rpc";
 import type { FundingInput } from "./score";
 
 const FUNDING_CACHE_MS = 10 * 60 * 1000;
-const SIGNATURE_LIMIT = 40;
+const SIGNATURE_LIMIT = 1000;
+const SIGNATURE_PAGES = 1;
 const FRESH_HOP_MAX_SIGNATURES = 12;
-const MAX_PARSED_FUNDING_TXS = 8;
+const MAX_PARSED_FUNDING_TXS = 20;
 
 /**
  * Verified mixer / privacy hop accounts. Empty until a source is confirmed.
@@ -44,16 +50,20 @@ async function signaturesFor(
   wallet: string,
 ): Promise<{ signatures: string[]; complete: boolean } | null> {
   try {
-    const connection = await ensureMainnet();
-    const rows = await withRpcRetry(() =>
-      connection.getSignaturesForAddress(new PublicKey(wallet), {
+    const signatures: string[] = [];
+    let before: string | undefined;
+    for (let page = 0; page < SIGNATURE_PAGES; page += 1) {
+      const rows = await getSignaturesForAddress(new PublicKey(wallet), {
         limit: SIGNATURE_LIMIT,
-      }),
-    );
-    return {
-      signatures: rows.map((row) => row.signature),
-      complete: rows.length < SIGNATURE_LIMIT,
-    };
+        ...(before ? { before } : {}),
+      });
+      signatures.push(...rows.map((row) => row.signature));
+      if (rows.length < SIGNATURE_LIMIT) {
+        return { signatures, complete: true };
+      }
+      before = rows[rows.length - 1]?.signature;
+    }
+    return { signatures, complete: false };
   } catch {
     return null;
   }
@@ -71,9 +81,11 @@ function firstInboundSol(
     };
   },
 ): string | null {
-  const keys = tx.transaction.message.accountKeys.map((key) =>
-    typeof key === "string" ? key : key.pubkey,
-  );
+  const keys = tx.transaction.message.accountKeys.map((key) => {
+    if (typeof key === "string") return key;
+    const pubkey = key.pubkey as string | { toBase58?: () => string };
+    return typeof pubkey === "string" ? pubkey : pubkey.toBase58?.() ?? String(pubkey);
+  });
   const index = keys.indexOf(wallet);
   if (index < 0 || !tx.meta?.preBalances || !tx.meta.postBalances) {
     return null;
@@ -155,25 +167,23 @@ export async function lookupFunding(wallet: string): Promise<FundingLookup> {
     return unknown;
   }
   if (!history.complete) {
-    const partial: FundingLookup = {
+    return {
       wallet,
       source: null,
       signatureCount: history.signatures.length,
       completeHistory: false,
     };
-    writeCache(cacheKey, partial, "rpc-funding-partial");
-    return partial;
   }
 
   const oldestFirst = [...history.signatures].reverse();
   try {
-    const connection = await ensureMainnet();
     for (const signature of oldestFirst.slice(0, MAX_PARSED_FUNDING_TXS)) {
-      const tx = await withRpcRetry(() =>
-        connection.getParsedTransaction(signature, {
+      const tx = await withRpcRetry(async () => {
+        const connection = await ensureMainnet();
+        return connection.getParsedTransaction(signature, {
           maxSupportedTransactionVersion: 0,
-        }),
-      );
+        });
+      });
       if (!tx) continue;
       const source = firstInboundSol(wallet, tx as never);
       if (source) {
@@ -191,14 +201,12 @@ export async function lookupFunding(wallet: string): Promise<FundingLookup> {
     // Fall through to unknown.
   }
 
-  const unknown: FundingLookup = {
+  return {
     wallet,
     source: null,
     signatureCount: history.signatures.length,
     completeHistory: history.complete,
   };
-  writeCache(cacheKey, unknown, "rpc-funding");
-  return unknown;
 }
 
 export async function classifyFunding(args: {
@@ -206,6 +214,7 @@ export async function classifyFunding(args: {
   creator?: string;
   topHolders: Set<string>;
   mintBuyers: Set<string>;
+  skipHop?: boolean;
 }): Promise<FundingInput> {
   const lookup = await lookupFunding(args.wallet);
   if (!lookup.source) {
@@ -221,14 +230,16 @@ export async function classifyFunding(args: {
     return { status: "known", kind: "top-holder", source: lookup.source };
   }
 
-  const sourceLookup = await lookupFunding(lookup.source);
-  const hopLooksFresh =
-    (lookup.signatureCount ?? 99) <= FRESH_HOP_MAX_SIGNATURES &&
-    args.mintBuyers.has(args.wallet) &&
-    sourceLookup.completeHistory &&
-    (sourceLookup.signatureCount ?? 99) <= FRESH_HOP_MAX_SIGNATURES;
-  if (hopLooksFresh) {
-    return { status: "known", kind: "fresh-hop", source: lookup.source };
+  if (!args.skipHop) {
+    const sourceLookup = await lookupFunding(lookup.source);
+    const hopLooksFresh =
+      (lookup.signatureCount ?? 99) <= FRESH_HOP_MAX_SIGNATURES &&
+      args.mintBuyers.has(args.wallet) &&
+      sourceLookup.completeHistory &&
+      (sourceLookup.signatureCount ?? 99) <= FRESH_HOP_MAX_SIGNATURES;
+    if (hopLooksFresh) {
+      return { status: "known", kind: "fresh-hop", source: lookup.source };
+    }
   }
   return { status: "known", kind: "other", source: lookup.source };
 }

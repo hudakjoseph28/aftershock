@@ -1,5 +1,9 @@
 import { Connection, PublicKey } from "@solana/web3.js";
-import { ensureMainnet, withRpcRetry } from "@/lib/live-token/rpc";
+import {
+  ensureMainnet,
+  getSignaturesForAddress,
+  withRpcRetry,
+} from "@/lib/live-token/rpc";
 import {
   fetchHeliusAddressTransactions,
   heliusConfigured,
@@ -38,11 +42,15 @@ async function parsedTransfersForWallet(
   const sigLimit = heliusUsed ? HELIUS_SIG_LIMIT : KEYLESS_SIG_LIMIT;
   const parseLimit = heliusUsed ? HELIUS_PARSE_LIMIT : KEYLESS_PARSE_LIMIT;
   try {
-    const signatures = await withRpcRetry(() =>
-      connection.getSignaturesForAddress(new PublicKey(wallet), {
-        limit: sigLimit,
-      }),
-    );
+    const signatures = heliusUsed
+      ? await withRpcRetry(() =>
+          connection.getSignaturesForAddress(new PublicKey(wallet), {
+            limit: sigLimit,
+          }),
+        )
+      : await getSignaturesForAddress(new PublicKey(wallet), {
+          limit: sigLimit,
+        });
     const recent = signatures.filter(
       (row) => (row.blockTime ?? 0) >= afterUnix - 5,
     );
@@ -51,11 +59,12 @@ async function parsedTransfersForWallet(
     let failed = 0;
     for (const row of recent.slice(0, parseLimit)) {
       try {
-        const tx = await withRpcRetry(() =>
-          connection.getParsedTransaction(row.signature, {
+        const tx = await withRpcRetry(async () => {
+          const live = heliusUsed ? connection : await ensureMainnet();
+          return live.getParsedTransaction(row.signature, {
             maxSupportedTransactionVersion: 0,
-          }),
-        );
+          });
+        });
         transfers.push(...solTransfersFromParsedTx(tx, row.signature));
         parsed += 1;
       } catch {
@@ -102,16 +111,22 @@ async function oldestSignatures(
   wallet: string,
   pages: number,
   pageSize: number,
+  heliusUsed: boolean,
 ): Promise<Array<{ signature: string; blockTime: number | null }>> {
   let before: string | undefined;
   let lastPage: Array<{ signature: string; blockTime: number | null }> = [];
   for (let page = 0; page < pages; page += 1) {
-    const rows = await withRpcRetry(() =>
-      connection.getSignaturesForAddress(new PublicKey(wallet), {
-        limit: pageSize,
-        before,
-      }),
-    );
+    const rows = heliusUsed
+      ? await withRpcRetry(() =>
+          connection.getSignaturesForAddress(new PublicKey(wallet), {
+            limit: pageSize,
+            before,
+          }),
+        )
+      : await getSignaturesForAddress(new PublicKey(wallet), {
+          limit: pageSize,
+          before,
+        });
     if (!rows.length) break;
     lastPage = rows.map((row) => ({
       signature: row.signature,
@@ -162,17 +177,24 @@ async function fundingFromHistory(wallet: string): Promise<FundingFact> {
     const { connection, heliusUsed } = await historyConnection();
     const pages = heliusUsed ? HELIUS_FUNDING_PAGES : 1;
     const pageSize = heliusUsed ? 1000 : KEYLESS_FUNDING_SIGS;
-    const oldest = await oldestSignatures(connection, wallet, pages, pageSize);
+    const oldest = await oldestSignatures(
+      connection,
+      wallet,
+      pages,
+      pageSize,
+      heliusUsed,
+    );
     if (oldest.length === 0) {
       return unknown;
     }
     const chronological = [...oldest].reverse();
     for (const row of chronological.slice(0, heliusUsed ? 20 : 6)) {
-      const tx = await withRpcRetry(() =>
-        connection.getParsedTransaction(row.signature, {
+      const tx = await withRpcRetry(async () => {
+        const live = heliusUsed ? connection : await ensureMainnet();
+        return live.getParsedTransaction(row.signature, {
           maxSupportedTransactionVersion: 0,
-        }),
-      );
+        });
+      });
       const incoming = solTransfersFromParsedTx(tx, row.signature).find(
         (transfer) => transfer.to === wallet && transfer.from !== wallet,
       );

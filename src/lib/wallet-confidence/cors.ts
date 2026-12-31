@@ -1,34 +1,27 @@
 import { NextResponse } from "next/server";
-
-function allowedOrigin(origin: string | null): string | null {
-  if (!origin) return null;
-  if (origin.startsWith("chrome-extension://")) return origin;
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return origin;
-  if (origin.startsWith("https://")) return origin;
-  return null;
-}
+import {
+  applyCorsHeaders,
+  corsHeadersForRequest,
+  corsPreflightResponse,
+} from "@/lib/engine/cors";
 
 export function corsHeaders(request: Request): HeadersInit {
-  const origin = allowedOrigin(request.headers.get("origin"));
-  const headers: Record<string, string> = {
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-  };
-  if (origin) {
-    headers["Access-Control-Allow-Origin"] = origin;
-    headers.Vary = "Origin";
-  }
+  const headers: Record<string, string> = {};
+  corsHeadersForRequest(request).forEach((value, key) => {
+    headers[key] = value;
+  });
   return headers;
 }
 
 export function withCors(request: Request, response: NextResponse): NextResponse {
-  const headers = corsHeaders(request);
-  for (const [key, value] of Object.entries(headers)) {
-    response.headers.set(key, value);
-  }
+  applyCorsHeaders(response.headers, request);
   return response;
 }
 
 export function corsPreflight(request: Request): NextResponse {
-  return new NextResponse(null, { status: 204, headers: corsHeaders(request) });
+  const preflight = corsPreflightResponse(request);
+  return new NextResponse(null, {
+    status: preflight.status,
+    headers: preflight.headers,
+  });
 }

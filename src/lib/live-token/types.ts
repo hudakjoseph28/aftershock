@@ -25,6 +25,7 @@ export interface LiveTokenFreshness {
 
 export interface LiveTokenLoadValue extends LoadLiveTokenResponse {
   freshness: LiveTokenFreshness;
+  partial?: boolean;
 }
 
 export interface LiveTokenPollValue extends PollLiveTokenResponse {
@@ -78,6 +79,7 @@ export type CandleLoad = {
 export type HolderLoad = {
   holders: LiveHolder[];
   inventory: LiveHolder[];
+  excluded?: import("./contract").ExcludedHolder[];
   freshness: SectionFreshness;
   totalHolders?: number;
   imageUrl?: string;

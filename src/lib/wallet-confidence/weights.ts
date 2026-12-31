@@ -1,4 +1,4 @@
-/** Contract weights from Aftershock v6. These are scoring rules, not market facts. */
+/** Contract weights from Aftershock v6/v7. These are scoring rules, not market facts. */
 export const WALLET_CONFIDENCE_WEIGHTS = {
   concentration: 20,
   unrealizedProfitVsLiquidity: 20,
@@ -6,6 +6,10 @@ export const WALLET_CONFIDENCE_WEIGHTS = {
   fundingSource: 15,
   recentSelling: 15,
   recyclingProceeds: 10,
+  costBasis: 10,
+  sellHistory: 10,
+  linkedClusters: 10,
+  sellLikelihoodFactor: 10,
 } as const;
 
 export type WalletConfidenceFactorId = keyof typeof WALLET_CONFIDENCE_WEIGHTS;
@@ -17,6 +21,10 @@ export const WALLET_CONFIDENCE_FACTOR_IDS: WalletConfidenceFactorId[] = [
   "fundingSource",
   "recentSelling",
   "recyclingProceeds",
+  "costBasis",
+  "sellHistory",
+  "linkedClusters",
+  "sellLikelihoodFactor",
 ];
 
 export const DEFAULT_CONFIDENCE_WALLETS = 10;

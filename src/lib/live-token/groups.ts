@@ -31,7 +31,12 @@ export function buildHolderGroups(
   for (const row of inventory) {
     groups.push({
       id: `inventory-${row.tokenAccount ?? row.owner}`,
-      kind: row.label === "Curve vault" ? "curve-vault" : "custom",
+      kind:
+        row.label === "Curve vault" ||
+        row.exclusionKind === "curve-vault" ||
+        row.exclusionKind === "pumpfun-bonding-curve"
+          ? "curve-vault"
+          : "custom",
       label: row.label ?? "Pool inventory",
       tokenAmount: row.amount,
       supplyShareBps: row.supplyShareBps,

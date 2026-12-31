@@ -212,7 +212,7 @@ describe("live-token helpers", () => {
   it("treats pool authorities and program-owned accounts as unsellable", () => {
     assert.equal(
       unsellableOwnerReason(DAMM_V2_POOL_AUTHORITY, null),
-      "Locker or program account",
+      "DAMM vault",
     );
     assert.equal(
       unsellableOwnerReason(

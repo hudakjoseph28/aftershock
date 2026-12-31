@@ -5,8 +5,20 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const srcRoot = resolvePath(dirname(fileURLToPath(import.meta.url)), "../src");
 
 function existingTs(base) {
-  const candidates = [base, `${base}.ts`, `${base}.tsx`, resolvePath(base, "index.ts")];
-  return candidates.find((candidate) => existsSync(candidate) && !candidate.endsWith("/"));
+  const candidates = [`${base}.ts`, `${base}.tsx`, resolvePath(base, "index.ts")];
+  const mapped = candidates.find((candidate) => existsSync(candidate));
+  if (mapped) return mapped;
+  if (
+    existsSync(base) &&
+    (base.endsWith(".ts") ||
+      base.endsWith(".tsx") ||
+      base.endsWith(".js") ||
+      base.endsWith(".mjs") ||
+      base.endsWith(".json"))
+  ) {
+    return base;
+  }
+  return undefined;
 }
 
 export async function resolve(specifier, context, nextResolve) {

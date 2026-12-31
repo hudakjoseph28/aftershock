@@ -8,7 +8,6 @@ import type {
 } from "./contract";
 import { atomsToUi } from "./amounts";
 import {
-  CORE_SNAPSHOT_CACHE_MS,
   DEFAULT_CANDLE_INTERVAL_SECONDS,
   DEFAULT_CANDLE_LIMIT,
   DEFAULT_POLL_INTERVAL_MS,
@@ -22,12 +21,23 @@ import { fail, ok } from "./errors";
 import { resolveLiveAddress } from "./resolve";
 import { loadPoolState } from "./pool";
 import { loadCandles } from "./candles";
-import { loadHolders } from "./holders";
+import { attachCreatorHolding, loadHolders } from "./holders";
 import { loadTokenMetadata } from "./metadata";
 import { loadLaunchEvidence, type LaunchEvidence } from "./creator";
 import { loadSuspectedBundles } from "./bundles";
+import {
+  applySellLikelihoodFields,
+  buildSellLikelihoodSignals,
+  holderInputsFromLive,
+  quoteAssetOf,
+  UNKNOWN_COST_BASIS,
+  UNKNOWN_FUNDING_SOURCE,
+  UNKNOWN_SELL_HISTORY,
+} from "@/lib/sell-likelihood";
+import { loadMarketTape } from "@/lib/market-tape/fetch";
 import { getDbcClient } from "./clients";
 import { loadSolUsd, marketCapUsd, quoteUsdPrice } from "./usd";
+import { HOST_LOAD_CACHE_MS } from "@/lib/engine/cache";
 import { readCache, readFreshCache, writeCache } from "./cache";
 import {
   ROUTE_BUDGET_MS,
@@ -60,11 +70,11 @@ function coreCacheKey(req: LoadLiveTokenRequest): string {
 }
 
 function enrichmentCacheKey(mint: string): string {
-  return `enrich:v1:${mint}`;
+  return `enrich:v2:${mint}`;
 }
 
 function coreCacheMs(address: string): number {
-  return isSampleMint(address) ? SAMPLE_CORE_CACHE_MS : CORE_SNAPSHOT_CACHE_MS;
+  return isSampleMint(address) ? SAMPLE_CORE_CACHE_MS : HOST_LOAD_CACHE_MS;
 }
 
 async function buildCoreSnapshot(
@@ -271,7 +281,10 @@ async function buildEnrichment(
     Math.min(6_000, enrichDeadline.remainingMs()),
     null,
   );
-  const launchEvidence: LaunchEvidence = launch ?? {
+  const staleLaunch = launch
+    ? null
+    : readCache<LaunchEvidence>(`launch:v2:${market.mint}`, 24 * 60 * 60_000);
+  const launchEvidence: LaunchEvidence = launch ?? staleLaunch?.value ?? {
     creator: {
       status: "unknown",
       source: "unknown",
@@ -287,7 +300,7 @@ async function buildEnrichment(
         ? launchEvidence.creator.wallet
         : undefined,
   };
-  const [holdersResult, bundlesResult] = await Promise.all([
+  const [holdersResult, bundlesResult, tapeResult] = await Promise.all([
     withDeadline(
       holdersEarly ?? loadHolders(holderMarket, loaded.decimals, loaded.supplyAtoms),
       enrichDeadline.remainingMs(),
@@ -303,25 +316,86 @@ async function buildEnrichment(
       enrichDeadline.remainingMs(),
       null,
     ),
+    withDeadline(loadMarketTape(holderMarket), enrichDeadline.remainingMs(), null),
   ]);
-  const enrichPartial = !launch || !holdersResult || !bundlesResult;
-  const holders: HolderLoad = holdersResult ?? {
+  // Holders start before the Bags creator is known, so restamp the creator bag
+  // once launch evidence names the wallet whose holding status the snapshot uses.
+  const stampedHolders = holdersResult;
+  const enrichPartial = !launch || !stampedHolders || !bundlesResult || !tapeResult;
+  const holders: HolderLoad = stampedHolders ?? {
     holders: [],
     inventory: [],
+    excluded: [],
     freshness: {
       status: "unknown",
       fetchedAtUnix: null,
       reason: "Holder lookup ran out of time. Try again in a moment.",
     },
   };
+  if (holderMarket.creator && holders.freshness.status !== "unknown") {
+    await withDeadline(
+      attachCreatorHolding(
+        holders.holders,
+        holderMarket,
+        loaded.decimals,
+        loaded.supplyAtoms,
+      ),
+      Math.min(2_000, enrichDeadline.remainingMs()),
+      undefined,
+    );
+  }
   const suspectedBundles = bundlesResult ?? [];
+
+  const quoteAsset = quoteAssetOf(holderMarket);
+  let signals: Awaited<ReturnType<typeof buildSellLikelihoodSignals>> | null =
+    null;
+  if (tapeResult) {
+    try {
+      signals = await withDeadline(
+        buildSellLikelihoodSignals({
+          mint: market.mint,
+          symbol: market.symbol ?? core.value.snapshot.symbol,
+          priceQuote: loaded.pool.price || core.value.snapshot.pool.price || null,
+          quoteAsset,
+          creator: holderMarket.creator,
+          holders: holderInputsFromLive(holders.holders),
+          tape: tapeResult,
+          bundles: suspectedBundles,
+          bundlesKnown: Boolean(bundlesResult),
+          skipFunding: enrichDeadline.remainingMs() < 4_000,
+        }),
+        enrichDeadline.remainingMs(),
+        null,
+      );
+    } catch {
+      signals = null;
+    }
+  }
+  // Keep the v7 holder fields even when the tape or scoring pass misses the
+  // route budget. Unknown is the contract value when evidence is missing.
+  const enrichedHolders = holders.holders.map((row) => {
+    const fields = signals?.get(row.owner) ?? {
+      costBasis: UNKNOWN_COST_BASIS(quoteAsset),
+      unrealizedPnlMultiple: null,
+      sellHistory: UNKNOWN_SELL_HISTORY,
+      fundingSource: UNKNOWN_FUNDING_SOURCE,
+      linkedClusters: [],
+      sellLikelihood: null,
+      sellLikelihoodReasons: [],
+    };
+    return applySellLikelihoodFields(
+      row,
+      row.excludedFromSellImpact ? { ...fields, sellLikelihood: null } : fields,
+    );
+  });
 
   const enrichment: LiveEnrichment = {
     mint: market.mint,
     decimals: loaded.decimals,
     supplyAtoms: loaded.supplyAtoms.toString(),
-    holders: holders.holders,
+    holders: enrichedHolders,
     inventory: holders.inventory,
+    excluded: holders.excluded,
     holderGroups: holderGroupsFromLoad(
       holders.holders,
       holders.inventory,

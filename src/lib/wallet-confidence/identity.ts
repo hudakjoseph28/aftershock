@@ -160,10 +160,10 @@ async function readAccount(address: string): Promise<{
   data: Buffer;
 } | null> {
   try {
-    const connection = await ensureMainnet();
-    const info = await withRpcRetry(() =>
-      connection.getAccountInfo(new PublicKey(address)),
-    );
+    const info = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getAccountInfo(new PublicKey(address));
+    });
     if (!info) return null;
     return { owner: info.owner.toBase58(), data: info.data };
   } catch {
@@ -181,8 +181,10 @@ async function isMintAccount(address: string): Promise<boolean> {
     return false;
   }
   try {
-    const connection = await ensureMainnet();
-    const parsed = await connection.getParsedAccountInfo(new PublicKey(address));
+    const parsed = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getParsedAccountInfo(new PublicKey(address));
+    });
     const data = parsed.value?.data;
     return Boolean(
       data &&

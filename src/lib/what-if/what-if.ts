@@ -3,11 +3,18 @@ import { isContractAddress } from "@/lib/live-token/address";
 import { atomsToUi } from "@/lib/live-token/amounts";
 import { WRAPPED_SOL_MINT } from "@/lib/live-token/constants";
 import { loadHolders } from "@/lib/live-token/holders";
+import {
+  classifyHolderExclusion,
+  classifyKnownAddress,
+  excludedRowFromHolder,
+  excludedRowsFromInventory,
+  sellableHolders,
+  type ExcludedHolderRow,
+} from "@/lib/live-token/exclusions";
 import { readCache } from "@/lib/live-token/cache";
 import { withDeadline } from "@/lib/engine/deadline";
-import type { HolderLoad } from "@/lib/live-token/types";
+import type { HolderLoad, ResolvedLiveMarket } from "@/lib/live-token/types";
 import { ensureMainnet, withRpcRetry } from "@/lib/live-token/rpc";
-import type { ResolvedLiveMarket } from "@/lib/live-token/types";
 import { loadSolUsd, quoteUsdPrice } from "@/lib/live-token/usd";
 import { fail } from "./errors";
 import {
@@ -22,9 +29,11 @@ import {
 } from "./math";
 import { quoteWhatIfSell } from "./quote";
 import { resolveWhatIfAddress } from "./resolve";
+import { bagsFromSellers, runWhatIfScenario } from "./scenarios";
 import {
   WHAT_IF_CONTRACT_VERSION,
   WHAT_IF_DISCLAIMER,
+  type WhatIfMode,
   type WhatIfPreset,
   type WhatIfRequest,
   type WhatIfResult,
@@ -36,6 +45,8 @@ const PRESETS = new Set<WhatIfPreset>([
   "top-10-holders",
   "supply-share",
 ]);
+
+const MODES = new Set<WhatIfMode>(["instant", "twap", "partial"]);
 
 function asInt(value: unknown): number | null {
   if (typeof value === "number" && Number.isInteger(value)) return value;
@@ -54,13 +65,57 @@ function parseRequest(body: WhatIfRequest):
       shareSoldBps: number;
       candleCount: number;
       poolAddress?: string;
+      mode: WhatIfMode | null;
+      durationMinutes: number;
+      chunkCount: number;
+      absorbOrganicBuys: boolean;
+      organicBuyLookbackSeconds: number;
+      partialShareBps: number;
     }
   | WhatIfResult {
   const address = typeof body.address === "string" ? body.address.trim() : "";
   if (!address) {
     return fail("invalid-request", "address is required", "address");
   }
-  const shareSoldBps = asInt(body.shareSoldBps);
+  let mode: WhatIfMode | null = null;
+  if (body.mode !== undefined && body.mode !== null && body.mode !== "") {
+    if (typeof body.mode !== "string" || !MODES.has(body.mode as WhatIfMode)) {
+      return fail(
+        "invalid-request",
+        "mode must be instant, twap, or partial.",
+        "mode",
+      );
+    }
+    mode = body.mode as WhatIfMode;
+  }
+  let partialShareBps = 2500;
+  if (body.partialShareBps !== undefined) {
+    const parsedPartial = asInt(body.partialShareBps);
+    if (parsedPartial === null || parsedPartial < 1 || parsedPartial > 10_000) {
+      return fail(
+        "invalid-request",
+        "partialShareBps must be an integer from 1 to 10000",
+        "partialShareBps",
+      );
+    }
+    partialShareBps = parsedPartial;
+  }
+  const shareSoldBpsRaw = asInt(body.shareSoldBps);
+  let shareSoldBps = shareSoldBpsRaw;
+  if (mode === "partial") {
+    if (body.partialShareBps !== undefined) {
+      shareSoldBps = partialShareBps;
+    } else if (shareSoldBpsRaw !== null) {
+      shareSoldBps = shareSoldBpsRaw;
+      partialShareBps = shareSoldBpsRaw;
+    } else {
+      return fail(
+        "invalid-request",
+        "partialShareBps or shareSoldBps is required",
+        "partialShareBps",
+      );
+    }
+  }
   if (shareSoldBps === null || shareSoldBps < 1 || shareSoldBps > 10_000) {
     return fail(
       "invalid-request",
@@ -128,6 +183,53 @@ function parseRequest(body: WhatIfRequest):
     typeof body.poolAddress === "string" && body.poolAddress.trim()
       ? body.poolAddress.trim()
       : undefined;
+  let durationMinutes = 10;
+  if (body.durationMinutes !== undefined) {
+    const parsed = asInt(body.durationMinutes);
+    if (parsed === null || parsed < 1 || parsed > 60) {
+      return fail(
+        "invalid-request",
+        "durationMinutes must be an integer from 1 to 60",
+        "durationMinutes",
+      );
+    }
+    durationMinutes = parsed;
+  }
+  let chunkCount = 5;
+  if (body.chunkCount !== undefined) {
+    const parsed = asInt(body.chunkCount);
+    if (parsed === null || parsed < 2 || parsed > 24) {
+      return fail(
+        "invalid-request",
+        "chunkCount must be an integer from 2 to 24",
+        "chunkCount",
+      );
+    }
+    chunkCount = parsed;
+  }
+  let absorbOrganicBuys = false;
+  if (body.absorbOrganicBuys !== undefined) {
+    if (typeof body.absorbOrganicBuys !== "boolean") {
+      return fail(
+        "invalid-request",
+        "absorbOrganicBuys must be a boolean",
+        "absorbOrganicBuys",
+      );
+    }
+    absorbOrganicBuys = body.absorbOrganicBuys;
+  }
+  let organicBuyLookbackSeconds = 300;
+  if (body.organicBuyLookbackSeconds !== undefined) {
+    const parsed = asInt(body.organicBuyLookbackSeconds);
+    if (parsed === null || parsed < 60 || parsed > 3600) {
+      return fail(
+        "invalid-request",
+        "organicBuyLookbackSeconds must be an integer from 60 to 3600",
+        "organicBuyLookbackSeconds",
+      );
+    }
+    organicBuyLookbackSeconds = parsed;
+  }
   return {
     ok: true,
     address,
@@ -136,6 +238,12 @@ function parseRequest(body: WhatIfRequest):
     shareSoldBps,
     candleCount,
     poolAddress,
+    mode,
+    durationMinutes,
+    chunkCount,
+    absorbOrganicBuys,
+    organicBuyLookbackSeconds,
+    partialShareBps,
   };
 }
 
@@ -143,12 +251,12 @@ async function readWalletBagAtoms(
   wallet: string,
   mint: string,
 ): Promise<bigint> {
-  const connection = await ensureMainnet();
-  const accounts = await withRpcRetry(() =>
-    connection.getTokenAccountsByOwner(new PublicKey(wallet), {
+  const accounts = await withRpcRetry(async () => {
+    const connection = await ensureMainnet();
+    return connection.getTokenAccountsByOwner(new PublicKey(wallet), {
       mint: new PublicKey(mint),
-    }),
-  );
+    });
+  });
   let atoms = BigInt(0);
   for (const row of accounts.value) {
     const data = row.account.data;
@@ -203,10 +311,16 @@ async function selectSellers(params: {
   preset: WhatIfPreset | null;
   market: ResolvedLiveMarket;
 }): Promise<
-  | { ok: true; sellers: WhatIfSeller[]; soldAtoms: bigint }
+  | {
+      ok: true;
+      sellers: WhatIfSeller[];
+      soldAtoms: bigint;
+      excluded: ExcludedHolderRow[];
+    }
   | { ok: false; error: { code: import("./types").WhatIfErrorCode; message: string; field?: string } }
 > {
   const { shareSoldBps, decimals, supplyAtoms } = params;
+
   if (params.preset === "supply-share") {
     const soldAtoms = (supplyAtoms * BigInt(shareSoldBps)) / BigInt(10_000);
     if (soldAtoms <= BigInt(0)) {
@@ -219,21 +333,62 @@ async function selectSellers(params: {
     return {
       ok: true,
       soldAtoms,
+      excluded: [],
       sellers: [
         {
           wallet: "supply",
           bag: formatAtoms(supplyAtoms, decimals),
           soldAmount: formatAtoms(soldAtoms, decimals),
           soldShareOfSupplyBps: supplyShareBps(soldAtoms, supplyAtoms),
+          label: null,
+          exclusionKind: null,
+          excludedFromSellImpact: false,
         },
       ],
     };
   }
 
   if (params.wallets) {
+    const holders = await loadHolders(params.market, decimals, supplyAtoms);
+    const excluded = excludedRowsFromInventory(holders.inventory);
+    const excludedOwners = new Set(excluded.map((row) => row.owner));
     const sellers: WhatIfSeller[] = [];
+    const omitted: ExcludedHolderRow[] = [];
     let soldAtoms = BigInt(0);
+    const ownerPrograms = await readOwnerPrograms(params.wallets);
     for (const wallet of params.wallets) {
+      const known = classifyKnownAddress(wallet);
+      const fromHolders = excluded.find((row) => row.owner === wallet);
+      const program = ownerPrograms.get(wallet) ?? null;
+      const classified =
+        known ??
+        classifyHolderExclusion({
+          owner: wallet,
+          ownerProgram: program,
+          market: params.market,
+        });
+      if (fromHolders || classified || excludedOwners.has(wallet)) {
+        let bag = BigInt(0);
+        try {
+          bag = await readWalletBagAtoms(wallet, params.mint);
+        } catch {
+          bag = BigInt(0);
+        }
+        const row =
+          fromHolders ??
+          excludedRowFromHolder({
+            owner: wallet,
+            amount: formatAtoms(bag, decimals),
+            supplyShareBps: supplyShareBps(bag, supplyAtoms),
+            isPoolInventory: true,
+            exclusionKind: classified?.exclusionKind ?? "program-owned",
+            excludedFromSellImpact: true,
+            label: classified?.label ?? "Program-owned",
+            exclusionReason: classified?.reason ?? "program",
+          });
+        if (row) omitted.push(row);
+        continue;
+      }
       let bag = BigInt(0);
       try {
         bag = await readWalletBagAtoms(wallet, params.mint);
@@ -247,6 +402,9 @@ async function selectSellers(params: {
         bag: formatAtoms(bag, decimals),
         soldAmount: formatAtoms(sold, decimals),
         soldShareOfSupplyBps: supplyShareBps(sold, supplyAtoms),
+        label: null,
+        exclusionKind: null,
+        excludedFromSellImpact: false,
       });
     }
     if (soldAtoms <= BigInt(0)) {
@@ -256,7 +414,12 @@ async function selectSellers(params: {
         "wallets",
       );
     }
-    return { ok: true, sellers, soldAtoms };
+    return {
+      ok: true,
+      sellers,
+      soldAtoms,
+      excluded: mergeExcluded(excluded, omitted),
+    };
   }
 
   let holders = await withDeadline(
@@ -265,10 +428,28 @@ async function selectSellers(params: {
     null,
   );
   if (!holders || holders.freshness.status === "unknown" || holders.holders.length === 0) {
-    const cached = readCache<HolderLoad>(`holders:v2:${params.mint}`, 24 * 60 * 60_000);
+    const cached =
+      readCache<{
+        holders: HolderLoad["holders"];
+        inventory: HolderLoad["inventory"];
+        excluded?: HolderLoad["excluded"];
+        totalHolders?: number;
+        imageUrl?: string;
+      }>(`holders:v3:${params.mint}`, 24 * 60 * 60_000) ??
+      readCache<{
+        holders: HolderLoad["holders"];
+        inventory: HolderLoad["inventory"];
+        excluded?: HolderLoad["excluded"];
+        totalHolders?: number;
+        imageUrl?: string;
+      }>(`holders:v2:${params.mint}`, 24 * 60 * 60_000);
     if (cached) {
       holders = {
-        ...cached.value,
+        holders: cached.value.holders,
+        inventory: cached.value.inventory,
+        excluded: cached.value.excluded,
+        totalHolders: cached.value.totalHolders,
+        imageUrl: cached.value.imageUrl,
         freshness: {
           status: "ok",
           fetchedAtUnix: cached.fetchedAtUnix,
@@ -292,9 +473,7 @@ async function selectSellers(params: {
     );
   }
   const limit = params.preset === "top-10-holders" ? 10 : 5;
-  const top = holders.holders
-    .filter((row) => !row.isPoolInventory)
-    .slice(0, limit);
+  const top = sellableHolders(holders.holders).slice(0, limit);
   if (top.length === 0) {
     return fail(
       "holders-unavailable",
@@ -313,6 +492,9 @@ async function selectSellers(params: {
       bag: row.amount,
       soldAmount: formatAtoms(sold, decimals),
       soldShareOfSupplyBps: supplyShareBps(sold, supplyAtoms),
+      label: row.label ?? null,
+      exclusionKind: row.exclusionKind ?? null,
+      excludedFromSellImpact: false,
     });
   }
   if (soldAtoms <= BigInt(0)) {
@@ -322,7 +504,46 @@ async function selectSellers(params: {
       "preset",
     );
   }
-  return { ok: true, sellers, soldAtoms };
+  return {
+    ok: true,
+    sellers,
+    soldAtoms,
+    excluded: excludedRowsFromInventory(holders.inventory),
+  };
+}
+
+function mergeExcluded(
+  base: ExcludedHolderRow[],
+  extra: ExcludedHolderRow[],
+): ExcludedHolderRow[] {
+  const seen = new Set(base.map((row) => row.owner));
+  const merged = [...base];
+  for (const row of extra) {
+    if (seen.has(row.owner)) continue;
+    seen.add(row.owner);
+    merged.push(row);
+  }
+  return merged;
+}
+
+async function readOwnerPrograms(
+  wallets: string[],
+): Promise<Map<string, string | null>> {
+  const programs = new Map<string, string | null>();
+  try {
+    const infos = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getMultipleParsedAccounts(
+        wallets.map((wallet) => new PublicKey(wallet)),
+      );
+    });
+    wallets.forEach((wallet, index) => {
+      programs.set(wallet, infos.value[index]?.owner?.toBase58() ?? null);
+    });
+  } catch {
+    for (const wallet of wallets) programs.set(wallet, null);
+  }
+  return programs;
 }
 
 export async function runWhatIf(body: WhatIfRequest): Promise<WhatIfResult> {
@@ -352,16 +573,36 @@ export async function runWhatIf(body: WhatIfRequest): Promise<WhatIfResult> {
   }
 
   const market = resolved.value;
+  const sellerShare =
+    parsed.mode === "partial" ? parsed.partialShareBps : parsed.shareSoldBps;
   const sellers = await selectSellers({
     mint: market.mint,
     decimals: market.decimals,
     supplyAtoms: market.supplyAtoms,
-    shareSoldBps: parsed.shareSoldBps,
+    shareSoldBps: sellerShare,
     wallets: parsed.wallets,
     preset: parsed.preset,
     market: holderMarket(market),
   });
   if (!sellers.ok) return sellers;
+
+  if (parsed.mode === "twap" || parsed.mode === "partial") {
+    return runWhatIfScenario({
+      market,
+      preset: parsed.preset,
+      mode: parsed.mode,
+      shareSoldBps: parsed.shareSoldBps,
+      partialShareBps: parsed.partialShareBps,
+      durationMinutes: parsed.durationMinutes,
+      chunkCount: parsed.chunkCount,
+      absorbOrganicBuys: parsed.absorbOrganicBuys,
+      organicBuyLookbackSeconds: parsed.organicBuyLookbackSeconds,
+      candleCount: parsed.candleCount,
+      bags: bagsFromSellers(sellers.sellers, market.decimals),
+      sellers: sellers.sellers,
+      excluded: sellers.excluded,
+    });
+  }
 
   const quote = await quoteWhatIfSell(market, sellers.soldAtoms);
   if (!quote) {
@@ -399,6 +640,7 @@ export async function runWhatIf(body: WhatIfRequest): Promise<WhatIfResult> {
       preset: parsed.preset,
       shareSoldBps: parsed.shareSoldBps,
       sellers: sellers.sellers,
+      excluded: sellers.excluded,
       before: {
         priceQuote: quote.priceBefore,
         marketCapQuote: beforeCap,
@@ -420,6 +662,7 @@ export async function runWhatIf(body: WhatIfRequest): Promise<WhatIfResult> {
         candleCount: parsed.candleCount,
         startUnix: now,
       }),
+      ...(parsed.mode === "instant" ? { mode: "instant" as const } : {}),
     },
   };
 }

@@ -7,7 +7,7 @@ import {
   DBC_POOL_AUTHORITY,
   INCINERATOR,
 } from "./constants";
-import { ensureMainnet, fetchJson, withRpcRetry } from "./rpc";
+import { ensureMainnet, fetchJson, getSignaturesForAddress, withRpcRetry } from "./rpc";
 import type { ResolvedLiveMarket } from "./types";
 
 const BAGS_PLATFORM_CREATOR = "BAGSB9TpGrZxQbEsrEznv5jXXdwyP6AXerN8aVRiAmcv";
@@ -78,10 +78,10 @@ async function bagsCreator(mint: string): Promise<BagsCreatorRow | null> {
 async function feeClaimer(market: ResolvedLiveMarket): Promise<string | undefined> {
   if (!market.dbcConfigAddress) return undefined;
   try {
-    const client = await getDbcClient();
-    const config = await withRpcRetry(() =>
-      client.state.getPoolConfig(market.dbcConfigAddress!),
-    );
+    const config = await withRpcRetry(async () => {
+      const client = await getDbcClient();
+      return client.state.getPoolConfig(market.dbcConfigAddress!);
+    });
     const claimer = config?.feeClaimer?.toBase58?.();
     return claimer || undefined;
   } catch {
@@ -94,16 +94,13 @@ async function oldestSignature(address: string): Promise<{
   slot: number;
   sameSlot: string[];
 } | null> {
-  const connection = await ensureMainnet();
   let before: string | undefined;
   let oldest: { signature: string; slot: number; sameSlot: string[] } | null = null;
   for (let page = 0; page < 30; page += 1) {
-    const rows = await withRpcRetry(() =>
-      connection.getSignaturesForAddress(new PublicKey(address), {
-        limit: 1000,
-        before,
-      }),
-    );
+    const rows = await getSignaturesForAddress(new PublicKey(address), {
+      limit: 1000,
+      before,
+    });
     if (!rows.length) break;
     const last = rows[rows.length - 1];
     oldest = {
@@ -157,12 +154,12 @@ async function creationTrade(
   const pool = market.dbcPoolAddress ?? market.activePoolAddress;
   const oldest = await oldestSignature(pool);
   if (!oldest) return null;
-  const connection = await ensureMainnet();
-  const creation = await withRpcRetry(() =>
-    connection.getParsedTransaction(oldest.signature, {
+  const creation = await withRpcRetry(async () => {
+    const connection = await ensureMainnet();
+    return connection.getParsedTransaction(oldest.signature, {
       maxSupportedTransactionVersion: 0,
-    }),
-  );
+    });
+  });
   if (!creation) return null;
   const buyers: LaunchBuyer[] = [];
   const consider = (
@@ -186,11 +183,12 @@ async function creationTrade(
 
   for (const signature of oldest.sameSlot) {
     if (signature === oldest.signature) continue;
-    const tx = await withRpcRetry(() =>
-      connection.getParsedTransaction(signature, {
+    const tx = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getParsedTransaction(signature, {
         maxSupportedTransactionVersion: 0,
-      }),
-    );
+      });
+    });
     if (tx) consider(signature, oldest.slot, tx);
   }
 
@@ -211,7 +209,12 @@ export async function loadLaunchEvidence(
   if (fresh) return fresh.value;
 
   const evidence: string[] = [];
-  const bags = market.mint.endsWith("BAGS") ? await bagsCreator(market.mint) : null;
+  const bagsPromise = market.mint.endsWith("BAGS")
+    ? bagsCreator(market.mint)
+    : Promise.resolve(null);
+  const claimerPromise = feeClaimer(market);
+  const launchPromise = creationTrade(market).catch(() => null);
+  const bags = await bagsPromise;
   if (bags?.wallet) {
     evidence.push(
       `Bags creator API named ${bags.wallet}${bags.providerUsername || bags.username ? ` (${bags.providerUsername || bags.username})` : ""}.`,
@@ -224,13 +227,21 @@ export async function loadLaunchEvidence(
     evidence.push(`DBC pool creator is ${market.creator}.`);
   }
 
-  const claimer = await feeClaimer(market);
+  const claimer = await claimerPromise;
   if (claimer) evidence.push(`DBC fee claimer is ${claimer}.`);
 
+  // Bags already named the creator. Do not hold that answer on a slow
+  // creation-trade scan; bundles can pick up same-slot buyers on the next read.
   let launch: Awaited<ReturnType<typeof creationTrade>> = null;
-  try {
-    launch = await creationTrade(market);
-  } catch {
+  if (bags?.wallet && !platformWallet(bags.wallet)) {
+    launch = await Promise.race([
+      launchPromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_500)),
+    ]);
+  } else {
+    launch = await launchPromise;
+  }
+  if (!launch) {
     evidence.push("Creation transaction lookup failed.");
   }
   if (launch?.firstBuyer) {

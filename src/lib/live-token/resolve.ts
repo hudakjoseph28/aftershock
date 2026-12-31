@@ -54,18 +54,43 @@ function noPool(): DrydockResult<ResolvedLiveMarket> {
   );
 }
 
+const accountOwnerGlobal = globalThis as typeof globalThis & {
+  __aftershockAccountOwnerCache?: Map<
+    string,
+    { owner: string; data: Buffer; fetchedAtMs: number }
+  >;
+};
+const accountOwnerCache =
+  accountOwnerGlobal.__aftershockAccountOwnerCache ??
+  new Map<string, { owner: string; data: Buffer; fetchedAtMs: number }>();
+accountOwnerGlobal.__aftershockAccountOwnerCache = accountOwnerCache;
+const ACCOUNT_OWNER_CACHE_MS = 60_000;
+
 async function accountOwner(address: string): Promise<{
   owner: string;
   data: Buffer;
 } | null> {
-  const connection = await ensureMainnet();
-  const info = await withRpcRetry(() =>
-    connection.getAccountInfo(new PublicKey(address)),
-  );
-  if (!info) {
-    return null;
+  const cached = accountOwnerCache.get(address);
+  if (cached && Date.now() - cached.fetchedAtMs <= ACCOUNT_OWNER_CACHE_MS) {
+    return { owner: cached.owner, data: cached.data };
   }
-  return { owner: info.owner.toBase58(), data: info.data };
+  try {
+    const info = await withRpcRetry(async () => {
+      const live = await ensureMainnet();
+      return live.getAccountInfo(new PublicKey(address));
+    });
+    if (!info) {
+      return null;
+    }
+    const value = { owner: info.owner.toBase58(), data: info.data };
+    accountOwnerCache.set(address, { ...value, fetchedAtMs: Date.now() });
+    return value;
+  } catch (error) {
+    if (cached) {
+      return { owner: cached.owner, data: cached.data };
+    }
+    throw error;
+  }
 }
 
 async function confirmDammV2(address: string): Promise<boolean> {
@@ -115,15 +140,18 @@ async function resolveDbcPool(
   poolAddress: string,
   inputKind: InputKind,
 ): Promise<DrydockResult<ResolvedLiveMarket> | null> {
-  const client = await getDbcClient();
-  const pool = await withRpcRetry(() => client.state.getPool(poolAddress));
+  const pool = await withRpcRetry(async () => {
+    const client = await getDbcClient();
+    return client.state.getPool(poolAddress);
+  });
   if (!pool) {
     return null;
   }
   const state = pool.poolState;
-  const config = await withRpcRetry(() =>
-    client.state.getPoolConfig(state.config),
-  );
+  const config = await withRpcRetry(async () => {
+    const client = await getDbcClient();
+    return client.state.getPoolConfig(state.config);
+  });
   if (!config) {
     return unknown(`DBC config ${state.config.toBase58()} was not found.`);
   }
@@ -199,21 +227,46 @@ async function resolveDbcPool(
   };
 }
 
+async function dbcPoolAddressForMint(mint: string): Promise<string | null> {
+  try {
+    const found = await withRpcRetry(async () => {
+      const client = await getDbcClient();
+      return client.state.getPoolByBaseMint(mint);
+    });
+    if (found) {
+      return found.publicKey.toBase58();
+    }
+  } catch {
+    // Indexed mint lookup can fail on a keyless RPC. Fall through to pool owners.
+  }
+  try {
+    const pools = await dexscreenerTokenPools(mint);
+    for (const pool of pools) {
+      try {
+        const owner = await accountOwner(pool.poolAddress);
+        if (owner?.owner === DBC_PROGRAM_ID) {
+          return pool.poolAddress;
+        }
+      } catch {
+        // Try the next listed pool.
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 async function tryDbcMint(
   pastedAddress: string,
   mint: string,
   inputKind: InputKind,
 ): Promise<DrydockResult<ResolvedLiveMarket> | null> {
-  try {
-    const client = await getDbcClient();
-    const found = await withRpcRetry(() => client.state.getPoolByBaseMint(mint));
-    if (!found) {
-      return null;
-    }
-    return resolveDbcPool(pastedAddress, found.publicKey.toBase58(), inputKind);
-  } catch {
+  const poolAddress = await dbcPoolAddressForMint(mint);
+  if (!poolAddress) {
     return null;
   }
+  return resolveDbcPool(pastedAddress, poolAddress, inputKind);
 }
 
 async function tryDammV2Successor(
@@ -252,10 +305,10 @@ async function mintIdentity(mint: string): Promise<{
   name?: string;
   symbol?: string;
 } | null> {
-  const connection = await ensureMainnet();
-  const parsed = await withRpcRetry(() =>
-    connection.getParsedAccountInfo(new PublicKey(mint)),
-  );
+  const parsed = await withRpcRetry(async () => {
+    const connection = await ensureMainnet();
+    return connection.getParsedAccountInfo(new PublicKey(mint));
+  });
   const data = parsed.value?.data;
   if (
     !data ||
@@ -362,6 +415,18 @@ async function resolveGeneric(params: {
           dbc.value.name = primary.baseName;
           dbc.value.symbol = primary.baseSymbol;
           return dbc;
+        }
+      }
+      if (owner?.owner === DAMM_V2_PROGRAM_ID) {
+        const successor = await tryDammV2Successor(
+          params.pastedAddress,
+          primary.poolAddress,
+        );
+        if (successor?.ok) {
+          successor.value.decimals = identity.decimals;
+          successor.value.name = primary.baseName;
+          successor.value.symbol = primary.baseSymbol;
+          return successor;
         }
       }
     } catch {

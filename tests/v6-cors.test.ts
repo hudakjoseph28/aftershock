@@ -53,7 +53,7 @@ describe("v6 CORS origins", () => {
     assert.equal(response.status, 204);
     assert.equal(response.headers.get("Access-Control-Allow-Origin"), EXTENSION_ORIGIN);
     assert.equal(response.headers.get("Access-Control-Allow-Methods"), "GET, POST, OPTIONS");
-    assert.equal(response.headers.get("Access-Control-Allow-Headers"), "Content-Type");
+    assert.equal(response.headers.get("Access-Control-Allow-Headers"), "Content-Type, Last-Event-ID");
     assert.equal(await response.text(), "");
   });
 
@@ -63,7 +63,7 @@ describe("v6 CORS origins", () => {
     );
     assert.equal(headers.get("Access-Control-Allow-Origin"), WEBSITE_ORIGIN);
     assert.equal(headers.get("Access-Control-Allow-Methods"), "GET, POST, OPTIONS");
-    assert.equal(headers.get("Access-Control-Allow-Headers"), "Content-Type");
+    assert.equal(headers.get("Access-Control-Allow-Headers"), "Content-Type, Last-Event-ID");
   });
 
   it("does not reflect a disallowed origin", () => {

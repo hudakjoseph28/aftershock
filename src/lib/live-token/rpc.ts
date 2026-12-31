@@ -1,9 +1,15 @@
-import { Connection } from "@solana/web3.js";
+import {
+  Connection,
+  type ConfirmedSignatureInfo,
+  type PublicKey,
+  type SignaturesForAddressOptions,
+} from "@solana/web3.js";
 import {
   DEFAULT_MAINNET_RPC_URL,
   FALLBACK_MAINNET_RPC_URL,
   MAINNET_GENESIS_HASH,
 } from "./constants";
+import { readFreshCache, writeCache } from "./cache";
 
 let cachedConnection: Connection | null = null;
 let cachedUrl: string | null = null;
@@ -50,7 +56,9 @@ const timingFetch: typeof fetch = async (input, init) => {
   }
   const started = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), RPC_CALL_TIMEOUT_MS);
+  const timeoutMs =
+    method === 'getSignaturesForAddress' ? 6_000 : RPC_CALL_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const upstream = init?.signal;
   if (upstream) {
     if (upstream.aborted) controller.abort();
@@ -139,7 +147,13 @@ export async function assertMainnet(
 export async function ensureMainnet(): Promise<Connection> {
   const all = mainnetRpcUrls();
   const healthy = all.filter((url) => !inCooldown(url));
-  const urls = healthy.length > 0 ? [...healthy, ...all.filter((u) => inCooldown(u))] : all;
+  const ordered = healthy.length > 0 ? [...healthy, ...all.filter((u) => inCooldown(u))] : all;
+  // Keep the endpoint that just answered. Falling back to the first URL on
+  // every call sent indexed retries straight back to publicnode.
+  const urls =
+    preferredUrl && ordered.includes(preferredUrl)
+      ? [preferredUrl, ...ordered.filter((url) => url !== preferredUrl)]
+      : ordered;
   let lastError: unknown;
   for (const url of urls) {
     try {
@@ -170,7 +184,8 @@ export async function withRpcRetry<T>(
 ): Promise<T> {
   let lastError: unknown;
   const urls = mainnetRpcUrls();
-  for (let i = 0; i < attempts; i += 1) {
+  const maxAttempts = Math.max(attempts, urls.length);
+  for (let i = 0; i < maxAttempts; i += 1) {
     try {
       if (i > 0) {
         const healthy = urls.filter((url) => !inCooldown(url) && url !== cachedUrl);
@@ -185,26 +200,193 @@ export async function withRpcRetry<T>(
     } catch (error) {
       lastError = error;
       const text = error instanceof Error ? error.message : String(error);
-      if (text.includes("403")) {
-        throw error;
-      }
+      // publicnode rejects indexed methods such as getProgramAccounts with 403.
+      // Other keyless endpoints still answer those reads, so switch instead of
+      // treating the mint as having no DBC pool.
       const retryable =
+        text.includes("403") ||
         text.includes("429") ||
         text.includes("fetch failed") ||
         text.includes("503") ||
         text.toLowerCase().includes("too many requests") ||
-        text.toLowerCase().includes("timeout");
-      if (cachedUrl) markCooldown(cachedUrl);
+        text.toLowerCase().includes("indexed requests");
+      const indexedDenied =
+        text.includes("403") || text.toLowerCase().includes("indexed requests");
+      const timedOut =
+        text.toLowerCase().includes("timeout") ||
+        text.toLowerCase().includes("abort");
+      // A 403 means this endpoint refuses that method, not that it is down.
+      // publicnode still serves account reads. Signature history on publicnode
+      // can return an empty list, so those reads use getSignaturesForAddress.
+      if (cachedUrl && !indexedDenied && !timedOut) markCooldown(cachedUrl);
       // A timed-out call already waited the full per-call timeout; retrying it
       // doubled upstream load exactly when the endpoint was slow.
-      if (!retryable || i === attempts - 1) {
+      const endpointFailover = retryable && !timedOut;
+      const limit = endpointFailover ? Math.max(attempts, urls.length) : attempts;
+      if (!retryable || timedOut || i === limit - 1) {
         throw error;
       }
-      // Switching endpoints is the retry; only pause briefly.
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      // Switching endpoints is the retry; pause a bit longer on 429 so the
+      // next keyless endpoint is not hit in the same rate-limit window.
+      const pauseMs = text.includes("429") || text.toLowerCase().includes("too many requests")
+        ? 400
+        : 150;
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
     }
   }
   throw lastError;
+}
+
+function signatureRpcUrls(): string[] {
+  const urls = mainnetRpcUrls();
+  return [
+    ...urls.filter((url) => !url.includes("publicnode")),
+    ...urls.filter((url) => url.includes("publicnode")),
+  ];
+}
+
+export function indexedRpcAvailable(): boolean {
+  return mainnetRpcUrls().some(
+    (url) => !url.includes("publicnode") && !inCooldown(url),
+  );
+}
+
+/**
+ * publicnode rejects getMultipleAccounts, getTokenLargestAccounts, and
+ * getProgramAccounts with 403 after several seconds. Prefer the other keyless
+ * endpoints, and fail immediately when those are cooling down so a holder
+ * lookup can keep the RugCheck list instead of missing the route budget.
+ */
+export async function withIndexedRpcRetry<T>(work: () => Promise<T>): Promise<T> {
+  const urls = [
+    ...mainnetRpcUrls().filter((url) => !url.includes("publicnode")),
+    ...mainnetRpcUrls().filter((url) => url.includes("publicnode")),
+  ];
+  const resumeUrl = preferredUrl;
+  let lastError: unknown;
+  try {
+    for (const url of urls) {
+      const publicnode = url.includes("publicnode");
+      if (!publicnode && inCooldown(url)) continue;
+      if (publicnode) {
+        throw new Error("Indexed RPC is unavailable on the current endpoints.");
+      }
+      try {
+        switchRpc(url);
+        await ensureMainnet();
+        if (mainnetRpcUrl().includes("publicnode")) {
+          continue;
+        }
+        return await work();
+      } catch (error) {
+        lastError = error;
+        const text = error instanceof Error ? error.message : String(error);
+        const timedOut =
+          text.toLowerCase().includes("timeout") ||
+          text.toLowerCase().includes("abort");
+        if (!timedOut && cachedUrl && !cachedUrl.includes("publicnode")) {
+          markCooldown(cachedUrl);
+        }
+      }
+    }
+  } finally {
+    if (resumeUrl) switchRpc(resumeUrl);
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Indexed RPC read failed.");
+}
+
+/**
+ * publicnode answers getSignaturesForAddress with HTTP 200 and an empty list
+ * for wallets that other endpoints still have history for. Prefer the other
+ * keyless endpoints, and only accept an empty list after those fail or agree.
+ */
+async function signatureConnection(url: string): Promise<Connection> {
+  const connection =
+    cachedUrl === url && cachedConnection ? cachedConnection : switchRpc(url);
+  if (!verifiedMainnetUrls.has(url)) {
+    await assertMainnet(connection);
+    verifiedMainnetUrls.add(url);
+  }
+  preferredUrl = url;
+  return connection;
+}
+
+let signatureQueue: Promise<void> = Promise.resolve();
+
+async function readSignaturesUnqueued(
+  address: PublicKey,
+  options?: SignaturesForAddressOptions,
+): Promise<ConfirmedSignatureInfo[]> {
+  const urls = signatureRpcUrls();
+  const resumeUrl = preferredUrl;
+  let lastError: unknown;
+  // publicnode can answer HTTP 200 with an empty list. A 429 on the other
+  // keyless endpoints must not make that empty page look like a complete history.
+  // Pin each attempt to the selected URL. ensureMainnet() failovers a 429
+  // genesis check onto publicnode and then skips the signature read.
+  try {
+    for (let round = 0; round < 2; round += 1) {
+      if (round > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+      for (const url of urls) {
+        const publicnode = url.includes("publicnode");
+        if (
+          !publicnode &&
+          inCooldown(url) &&
+          urls.some(
+            (other) =>
+              !other.includes("publicnode") && other !== url && !inCooldown(other),
+          )
+        ) {
+          continue;
+        }
+        try {
+          const connection = await signatureConnection(url);
+          const rows = await connection.getSignaturesForAddress(address, options);
+          if (rows.length > 0) {
+            return rows;
+          }
+          if (!publicnode) {
+            return rows;
+          }
+        } catch (error) {
+          lastError = error;
+          const text = error instanceof Error ? error.message : String(error);
+          const timedOut =
+            text.toLowerCase().includes("timeout") ||
+            text.toLowerCase().includes("abort");
+          if (!timedOut) markCooldown(url);
+        }
+      }
+    }
+  } finally {
+    if (resumeUrl) switchRpc(resumeUrl);
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Signature history read failed.");
+}
+
+export async function getSignaturesForAddress(
+  address: PublicKey,
+  options?: SignaturesForAddressOptions,
+): Promise<ConfirmedSignatureInfo[]> {
+  const cacheKey = `sigs:${address.toBase58()}:${options?.limit ?? 1000}:${options?.before ?? ""}`;
+  const cached = readFreshCache<ConfirmedSignatureInfo[]>(cacheKey, 60_000);
+  if (cached) return cached.value;
+  const run = signatureQueue.then(() => readSignaturesUnqueued(address, options));
+  signatureQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  const rows = await run;
+  if (rows.length > 0) {
+    writeCache(cacheKey, rows, "rpc-signatures");
+  }
+  return rows;
 }
 
 export function resetMainnetClient(): void {

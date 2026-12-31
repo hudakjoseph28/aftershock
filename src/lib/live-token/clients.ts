@@ -4,6 +4,7 @@ import { ensureMainnet } from "./rpc";
 
 let dbcClient: DynamicBondingCurveClient | null = null;
 let dammClient: CpAmm | null = null;
+let dammConnection: Awaited<ReturnType<typeof ensureMainnet>> | null = null;
 
 export async function getDbcClient(): Promise<DynamicBondingCurveClient> {
   const connection = await ensureMainnet();
@@ -15,8 +16,9 @@ export async function getDbcClient(): Promise<DynamicBondingCurveClient> {
 
 export async function getDammClient(): Promise<CpAmm> {
   const connection = await ensureMainnet();
-  if (!dammClient) {
+  if (!dammClient || dammConnection !== connection) {
     dammClient = new CpAmm(connection);
+    dammConnection = connection;
   }
   return dammClient;
 }
@@ -24,4 +26,5 @@ export async function getDammClient(): Promise<CpAmm> {
 export function resetVenueClients(): void {
   dbcClient = null;
   dammClient = null;
+  dammConnection = null;
 }

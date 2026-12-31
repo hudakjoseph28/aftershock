@@ -28,10 +28,10 @@ async function resolveOwner(address: string): Promise<string> {
   const cached = readFreshCache<string>(key, OWNER_CACHE_MS);
   if (cached) return cached.value;
   try {
-    const connection = await ensureMainnet();
-    const info = await withRpcRetry(() =>
-      connection.getParsedAccountInfo(new PublicKey(address)),
-    );
+    const info = await withRpcRetry(async () => {
+      const connection = await ensureMainnet();
+      return connection.getParsedAccountInfo(new PublicKey(address));
+    });
     const parsed = info.value?.data;
     if (parsed && typeof parsed === "object" && "parsed" in parsed) {
       const owner = (parsed.parsed as { info?: { owner?: string } }).info?.owner;
