@@ -16,9 +16,14 @@ import {
   WALLET_WATCH_DISCLAIMER,
 } from "@/lib/market-tape/constants";
 import { loadMarketTape } from "@/lib/market-tape/fetch";
-import { loadMarketContext, readWalletBag } from "@/lib/market-tape/market";
+import {
+  loadMarketContext,
+  readWalletBag,
+  type MarketContext,
+} from "@/lib/market-tape/market";
+import { mapWithConcurrency, startDeadline } from "@/lib/engine/deadline";
 import { asDecimal, asNumber, clampInt } from "@/lib/market-tape/numbers";
-import type { TapeTrade } from "@/lib/market-tape/types";
+import type { TapeLoad, TapeTrade } from "@/lib/market-tape/types";
 import { computeWalletFlow, type WalletFlow } from "./pnl";
 import {
   excludedRowsFromInventory,
@@ -60,6 +65,7 @@ export interface HolderSellImpact {
 }
 
 export interface TokenAnalyticsResponse {
+  partial?: boolean;
   engine: EngineMeta;
   mint: string;
   inputKind?: string;
@@ -138,17 +144,61 @@ function rankedHolders(
   );
 }
 
+export const TOKEN_ANALYTICS_BUDGET_MS = 45_000;
+const TIMED_OUT = Symbol("token-analytics-timeout");
+const TIMEOUT_REASON = "Public data took too long. Try again for the remaining analytics.";
+
+async function waitUntil<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<typeof TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(TIMED_OUT), Math.max(0, ms));
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function loadTokenAnalytics(
   req: TokenAnalyticsRequest,
+  budgetMs = TOKEN_ANALYTICS_BUDGET_MS,
 ): Promise<DrydockResult<TokenAnalyticsResponse>> {
   if (!req.mint?.trim()) {
     return fail("invalid-request", "mint is required", "mint");
   }
-  const context = await loadMarketContext(req.mint.trim());
-  if (!context.ok) {
-    return context;
+  const deadline = startDeadline(budgetMs);
+  let partial = false;
+  let earlyContext: MarketContext | undefined;
+  const contextPromise = loadMarketContext(req.mint.trim(), (available) => {
+    earlyContext = available;
+  });
+  let loaded = await waitUntil(contextPromise, Math.min(25_000, budgetMs * 0.6));
+  if (loaded === TIMED_OUT && !earlyContext) {
+    loaded = await waitUntil(contextPromise, deadline.remainingMs());
   }
-  const tape = await loadMarketTape(context.value.market);
+  if (loaded !== TIMED_OUT && !loaded.ok) {
+    return loaded;
+  }
+
+  let context: { value: MarketContext };
+  if (loaded === TIMED_OUT) {
+    if (!earlyContext) {
+      return fail(
+        "rate-limited",
+        "Public market data did not arrive in time. Try again in a moment.",
+        "mint",
+      );
+    }
+    context = { value: earlyContext };
+    partial = true;
+  } else {
+    context = { value: loaded.value };
+  }
+  if (deadline.expired()) partial = true;
+
   const supply = atomsToUi(
     context.value.pool.supplyAtoms,
     context.value.pool.decimals,
@@ -170,111 +220,181 @@ export async function loadTokenAnalytics(
   const ranked = rankedHolders(holders, context.value.holders.inventory);
   const excluded = excludedRowsFromInventory(context.value.holders.inventory);
   let holderSignals = new Map<string, SellLikelihoodFields>();
-  try {
-    holderSignals = await loadSellLikelihoodForMarket({
-      market: context.value.market,
-      priceQuote: context.value.pool.pool.price,
-      holders: context.value.holders.holders,
-      decimals: context.value.pool.decimals,
-    });
-  } catch {
-    holderSignals = new Map();
-  }
-  const tapeWallets = new Map<string, TapeTrade[]>();
-  for (const trade of tape.trades) {
-    const list = tapeWallets.get(trade.wallet) ?? [];
-    list.push(trade);
-    tapeWallets.set(trade.wallet, list);
-  }
-
-  const rankedWallets = [...tapeWallets.entries()]
-    .map(([wallet, trades]) => ({
-      wallet,
-      trades,
-      quote: trades.reduce((sum, trade) => sum + asNumber(trade.quoteAmount), 0),
-    }))
-    .sort((a, b) => b.quote - a.quote);
-
-  const selected = new Map<string, TapeTrade[]>();
+  let closed = false;
+  let tape: TapeLoad = {
+    trades: [],
+    poolAddresses: [],
+    freshness: { status: "unknown", fetchedAtUnix: null, reason: TIMEOUT_REASON },
+  };
+  let selected = new Map<string, TapeTrade[]>();
   for (const holder of holders.slice(0, topHolderLimit)) {
-    selected.set(holder.owner, tapeWallets.get(holder.owner) ?? []);
+    selected.set(holder.owner, []);
   }
-  for (const row of rankedWallets) {
-    if (selected.size >= walletLimit) break;
-    if (!selected.has(row.wallet)) {
-      selected.set(row.wallet, row.trades);
-    }
-  }
+  const walletAmounts = new Map<string, string | null>();
 
-  const wallets: WalletFlow[] = [];
-  for (const [wallet, trades] of selected) {
-    const holder =
-      holders.find((row) => row.owner === wallet) ??
-      (await readWalletBag(
-        wallet,
-        context.value.market.mint,
-        context.value.pool.decimals,
-        context.value.pool.supplyAtoms,
-      ));
-    wallets.push(
-      computeWalletFlow(
-        wallet,
-        trades,
-        holder?.amount ?? null,
-        context.value.pool.pool.price,
-      ),
-    );
-  }
-
-  const topHolderSells: HolderSellImpact[] = [];
-  for (const holder of holders.slice(0, topHolderLimit)) {
-    if (asNumber(holder.amount) <= 0) {
-      topHolderSells.push({
-        owner: holder.owner,
-        label: holder.label,
-        tokenAmount: holder.amount,
-        supplyShareBps: holder.supplyShareBps,
-        quoteOut: "0",
-        feeQuote: "0",
-        priceImpact: null,
-        status: "quoted",
-      });
-      continue;
-    }
-    const quoted = await drydockEngine.quoteTrade({
-      mode: "live",
-      liveAddress: context.value.market.mint,
-      side: "sell",
-      amountBase: holder.amount,
-    });
-    if (!quoted.ok) {
-      topHolderSells.push({
-        owner: holder.owner,
-        label: holder.label,
-        tokenAmount: holder.amount,
-        supplyShareBps: holder.supplyShareBps,
-        quoteOut: null,
-        feeQuote: null,
-        priceImpact: null,
-        status: "unknown",
-        reason: quoted.error.message,
-      });
-      continue;
-    }
-    topHolderSells.push({
+  const top = holders.slice(0, topHolderLimit);
+  const topHolderSells: HolderSellImpact[] = top.map((holder) => {
+    const unknown = asNumber(holder.amount) > 0;
+    return {
       owner: holder.owner,
       label: holder.label,
       tokenAmount: holder.amount,
       supplyShareBps: holder.supplyShareBps,
-      quoteOut: quoted.value.amountOut,
-      feeQuote: quoted.value.feeQuote,
-      quoteMethod: quoted.value.quoteMethod ?? context.value.market.quoteMethod,
-      priceImpact: quoted.value.priceImpact,
-      status: "quoted",
-    });
+      quoteOut: unknown ? null : "0",
+      feeQuote: unknown ? null : "0",
+      priceImpact: null,
+      status: unknown ? "unknown" : "quoted",
+      ...(unknown ? { reason: TIMEOUT_REASON } : {}),
+    };
+  });
+
+  const quotes = mapWithConcurrency(
+    top.map((holder, index) => async () => {
+      if (closed || asNumber(holder.amount) <= 0) return;
+      try {
+        const quoted = await drydockEngine.quoteTrade({
+          mode: "live",
+          liveAddress: context.value.market.mint,
+          side: "sell",
+          amountBase: holder.amount,
+        });
+        if (closed) return;
+        topHolderSells[index] = {
+          owner: holder.owner,
+          label: holder.label,
+          tokenAmount: holder.amount,
+          supplyShareBps: holder.supplyShareBps,
+          quoteOut: quoted.ok ? quoted.value.amountOut : null,
+          feeQuote: quoted.ok ? quoted.value.feeQuote : null,
+          ...(quoted.ok && quoted.value.quoteMethod
+            ? { quoteMethod: quoted.value.quoteMethod }
+            : quoted.ok
+              ? { quoteMethod: context.value.market.quoteMethod }
+              : {}),
+          priceImpact: quoted.ok ? quoted.value.priceImpact : null,
+          status: quoted.ok ? "quoted" : "unknown",
+          ...(!quoted.ok ? { reason: quoted.error.message } : {}),
+        };
+      } catch (error) {
+        if (closed) return;
+        partial = true;
+        topHolderSells[index] = {
+          ...topHolderSells[index],
+          reason: error instanceof Error ? error.message : TIMEOUT_REASON,
+        };
+      }
+    }),
+    2,
+    deadline,
+  );
+
+  const tradesAndWallets = (async () => {
+    let tapeLoaded = false;
+    try {
+      const fetched = await loadMarketTape(context.value.market);
+      if (closed) return;
+      tape = fetched;
+      tapeLoaded = true;
+    } catch {
+      if (closed) return;
+      partial = true;
+      tape = {
+        trades: [],
+        poolAddresses: [],
+        freshness: {
+          status: "unknown",
+          fetchedAtUnix: null,
+          reason: "Trade data could not be read.",
+        },
+      };
+    }
+
+    const tapeWallets = new Map<string, TapeTrade[]>();
+    for (const trade of tape.trades) {
+      const list = tapeWallets.get(trade.wallet) ?? [];
+      list.push(trade);
+      tapeWallets.set(trade.wallet, list);
+    }
+    const rankedWallets = [...tapeWallets.entries()]
+      .map(([wallet, trades]) => ({
+        wallet,
+        trades,
+        quote: trades.reduce((sum, trade) => sum + asNumber(trade.quoteAmount), 0),
+      }))
+      .sort((a, b) => b.quote - a.quote);
+    const nextSelected = new Map<string, TapeTrade[]>();
+    for (const holder of top) {
+      nextSelected.set(holder.owner, tapeWallets.get(holder.owner) ?? []);
+    }
+    for (const row of rankedWallets) {
+      if (nextSelected.size >= walletLimit) break;
+      if (!nextSelected.has(row.wallet)) {
+        nextSelected.set(row.wallet, row.trades);
+      }
+    }
+    selected = nextSelected;
+
+    // Load the tape first so sell-likelihood can reuse its cached trades.
+    const signals = tapeLoaded && !deadline.expired()
+      ? loadSellLikelihoodForMarket({
+          market: context.value.market,
+          priceQuote: context.value.pool.pool.price,
+          holders: context.value.holders.holders,
+          decimals: context.value.pool.decimals,
+        }).then((value) => {
+          if (!closed) holderSignals = value;
+        }).catch(() => {
+          if (!closed) partial = true;
+        })
+      : Promise.resolve().then(() => {
+          partial = true;
+        });
+
+    const walletReads = mapWithConcurrency(
+      [...selected.keys()].map((wallet) => async () => {
+        if (closed) return;
+        const holder =
+          holders.find((row) => row.owner === wallet) ??
+          (await readWalletBag(
+            wallet,
+            context.value.market.mint,
+            context.value.pool.decimals,
+            context.value.pool.supplyAtoms,
+          ));
+        if (!closed) walletAmounts.set(wallet, holder?.amount ?? null);
+      }),
+      4,
+      deadline,
+    );
+    await Promise.all([signals, walletReads]);
+  })().catch(() => {
+    if (!closed) partial = true;
+  });
+
+  const finished = await waitUntil(
+    Promise.all([quotes, tradesAndWallets]),
+    deadline.remainingMs(),
+  );
+  closed = true;
+  if (
+    finished === TIMED_OUT ||
+    [...selected.keys()].some((wallet) => !walletAmounts.has(wallet)) ||
+    topHolderSells.some((holder) => holder.reason === TIMEOUT_REASON)
+  ) {
+    partial = true;
   }
 
+  const wallets: WalletFlow[] = [...selected.entries()].map(([wallet, trades]) =>
+    computeWalletFlow(
+      wallet,
+      trades,
+      walletAmounts.get(wallet) ?? null,
+      context.value.pool.pool.price,
+    ),
+  );
+
   return ok({
+    partial,
     engine: engineMeta(),
     mint: context.value.market.mint,
     inputKind: context.value.market.inputKind,

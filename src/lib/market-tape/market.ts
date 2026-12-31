@@ -17,6 +17,7 @@ export interface MarketContext {
 
 export async function loadMarketContext(
   address: string,
+  onMarket?: (context: MarketContext) => void,
 ): Promise<DrydockResult<MarketContext>> {
   const resolved = await resolveLiveAddress(address);
   if (!resolved.ok) {
@@ -35,6 +36,19 @@ export async function loadMarketContext(
           ? launch.creator.wallet
           : resolved.value.creator,
     };
+    onMarket?.({
+      market: holderMarket,
+      pool,
+      holders: {
+        holders: [],
+        inventory: [],
+        freshness: {
+          status: "unknown",
+          fetchedAtUnix: null,
+          reason: "Holder data did not arrive before the analytics time limit.",
+        },
+      },
+    });
     const holders = await loadHolders(
       holderMarket,
       pool.decimals,
