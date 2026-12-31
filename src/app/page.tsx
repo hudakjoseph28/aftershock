@@ -1,100 +1,115 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
-import { ArrowRight, PanelsTopLeft, Search } from "lucide-react";
+import { useState, useEffect } from "react";
+import { ArrowUpRight, Download, Minus, RotateCw } from "lucide-react";
 import { BRAND_NAME, MARK } from "@/lib/brand";
-import { sample, migratedSample } from "@/lib/model";
 import { valid } from "@/lib/analysis";
 import { Token } from "@/components/Trader";
-import { Builder } from "@/components/Builder";
 
-function Sky() {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current!,
-      ctx = canvas.getContext("2d")!;
-    function draw() {
-      const w = innerWidth,
-        h = innerHeight,
-        d = Math.min(devicePixelRatio, 2);
-      canvas.width = w * d;
-      canvas.height = h * d;
-      ctx.scale(d, d);
-      let seed = 51;
-      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      for (let i = 0; i < (w * h) / 1300; i++) {
-        const x = random() * w,
-          y = random() * h,
-          r = random() ** 5 * 1.25 + 0.35;
-        ctx.fillStyle = "rgba(239,227,255," + (0.12 + random() * 0.6) + ")";
-        ctx.fillRect(x, y, r, r);
-      }
-      const arc = (x: number) =>
-        h * 1.05 - h * 0.32 * ((x / w - 0.47) * 2) ** 2;
-      const colors = ["#8353ff", "#ad79ff", "#ed7ad1", "#ff9261", "#ffca7a"];
-      for (let i = 0; i < 15500; i++) {
-        const x = random() * w,
-          y = arc(x) + (random() - 0.57) * random() ** 2 * h * 0.53;
-        const size = 0.5 + random() ** 4 * 2;
-        ctx.globalAlpha = random() ** 3 * 0.88;
-        ctx.fillStyle = colors[Math.floor(random() * 3 + (x / w) * 1.95)];
-        ctx.fillRect(x, y, size, size);
-      }
-      for (let i = 0; i < 11; i++) {
-        ctx.beginPath();
-        ctx.globalAlpha = 0.14;
-        ctx.strokeStyle = colors[i % 4];
-        for (let x = 0; x <= w; x += 2)
-          ctx.lineTo(
-            x,
-            arc(x) +
-              (i - 5) * h * 0.012 +
-              Math.sin((x / w) * 6 + i * 0.45) * h * 0.04,
-          );
-        ctx.stroke();
-      }
-      for (const [x, y, l] of [
-        [0.14, 0.32, 115],
-        [0.85, 0.22, 155],
-        [0.92, 0.56, 68],
-        [0.23, 0.79, 90],
-        [0.66, 0.82, 58],
-        [0.05, 0.61, 48],
-      ]) {
-        const gradient = ctx.createLinearGradient(
-          w * x,
-          h * y,
-          w * x + l,
-          h * y - l * 0.62,
-        );
-        gradient.addColorStop(0, "#fff4de");
-        gradient.addColorStop(0.11, "#ec90d5");
-        gradient.addColorStop(1, "#8353ff00");
-        ctx.strokeStyle = gradient;
-        ctx.globalAlpha = 0.88;
-        ctx.beginPath();
-        ctx.moveTo(w * x, h * y);
-        ctx.lineTo(w * x + l, h * y - l * 0.62);
-        ctx.stroke();
-      }
-    }
-    draw();
-    window.addEventListener("resize", draw);
-    return () => window.removeEventListener("resize", draw);
-  }, []);
-  return <canvas aria-hidden ref={ref} />;
+function Brand() {
+  return (
+    <span className="brand">
+      <span dangerouslySetInnerHTML={{ __html: MARK }} />
+      {BRAND_NAME}
+    </span>
+  );
 }
+
+const steps = [
+  ["Download the ZIP", <>Use the Download Chrome Extension button above.</>],
+  [
+    "Unzip the file",
+    <>Extract the ZIP and keep the folder on your computer.</>,
+  ],
+  [
+    "Open Chrome extensions",
+    <>
+      Paste <code>chrome://extensions</code> into Chrome’s address bar and press
+      Enter.
+    </>,
+  ],
+  [
+    "Enable Developer mode",
+    <>
+      Turn on <strong>Developer mode</strong> in the top right.
+    </>,
+  ],
+  [
+    "Load Aftershock",
+    <>
+      Click <strong>Load unpacked</strong> and select the folder you unzipped.
+    </>,
+  ],
+  [
+    "Open a coin",
+    <>
+      On Axiom, GMGN, Dexscreener, fomo or pump.fun, press{" "}
+      <strong>Alt + Shift + A</strong> (Option on Mac) or reload the tab to open
+      the floating panel.
+    </>,
+  ],
+] as const;
+
+function Preview() {
+  const prices = [
+    292, 284, 293, 273, 253, 264, 259, 241, 229, 237, 217, 197, 206, 192, 198,
+    214, 207, 225, 216, 201, 186, 194, 168, 148, 156, 142, 124, 138, 129, 110,
+    89, 104, 95, 111, 125, 118, 135, 122, 99, 105, 81, 57, 70, 62, 78, 94, 83,
+    67, 74, 57, 40,
+  ];
+  return (
+    <div className="preview" aria-hidden="true">
+      <svg viewBox="0 0 550 360" width="100%">
+        {prices.slice(1).map((end, i) => {
+          const start = prices[i],
+            x = 10 + i * 11;
+          return (
+            <g key={i} stroke={end < start ? "#46d2a8" : "#fa687f"}>
+              <path
+                d={`M${x} ${Math.min(start, end) - 4 - ((i * 7) % 13)} V${Math.max(start, end) + 5 + ((i * 5) % 11)}`}
+              />
+              <path strokeWidth="7" d={`M${x} ${start} V${end}`} />
+              <path
+                opacity=".17"
+                strokeWidth="7"
+                d={`M${x} 360 v-${Math.abs(end - start) * 2 + ((i * 9) % 20)}`}
+              />
+            </g>
+          );
+        })}
+      </svg>
+      <div className="example">
+        <div className="row">
+          <Brand />
+          <RotateCw size={14} />
+          <Minus size={15} />
+        </div>
+        <div className="between">
+          <b>SAN</b>
+          <small>Sample data</small>
+        </div>
+        Simulate a sell
+        <div className="presets">
+          <span>Top 5</span>
+          <span>Top 10</span>
+          <span>5% supply</span>
+        </div>
+        <div className="between">
+          Market cap impact <b>−28.4%</b>
+        </div>
+        <small>$1.25M → $895K</small>
+      </div>
+    </div>
+  );
+}
+
 export default function Page() {
-  const [mode, go] = useState("home"),
-    [address, set] = useState(""),
+  const [address, set] = useState(""),
     [watch, restore] = useState<string[]>([]),
-    [buy, seed] = useState("10"),
-    [input, write] = useState(""),
     [error, fail] = useState("");
   function load(ca: string, keys: string[] = []) {
     if (!valid(ca)) return fail("Paste a valid Solana mint or pool address.");
     set(ca);
     restore(keys);
-    go("trader");
     fail("");
     window.history.replaceState(
       null,
@@ -116,100 +131,67 @@ export default function Page() {
               ? saved.wallets.filter((w: unknown) => typeof w === "string")
               : [],
           );
-        else if (saved.page === "design") {
-          if (+saved.dev > 0) seed(String(saved.dev));
-          go("dev");
-        }
       } catch {
         fail("Could not read this scenario link.");
       }
   }, []);
   function home() {
-    go("home");
     set("");
-    write("");
     fail("");
     window.history.replaceState(null, "", "/");
   }
   return (
-    <div className={mode === "home" ? "sky" : ""}>
-      {mode === "home" && <Sky />}
-      <header className="wrap">
+    <div className={address ? "wrap" : "landing"}>
+      <header>
         <button className="brand" onClick={home}>
-          <span dangerouslySetInnerHTML={{ __html: MARK }} />
-          {BRAND_NAME}
+          <Brand />
         </button>
-        <nav>
-          <button
-            aria-pressed={mode !== "dev"}
-            onClick={() => {
-              if (mode === "dev") {
-                go(address ? "trader" : "home");
-                if (address)
-                  restore(
-                    new URLSearchParams(location.search)
-                      .get("watch")
-                      ?.split(",") ?? [],
-                  );
-              }
-            }}
-          >
-            Trader
-          </button>
-          <button aria-pressed={mode === "dev"} onClick={() => go("dev")}>
-            Dev
-          </button>
-        </nav>
-        <a href="/overlay-demo">
-          <PanelsTopLeft size={16} /> Overlay
-        </a>
+        {!address && <a href="#install">Installation</a>}
       </header>
-      <main id="main" className="wrap">
-        {mode === "trader" ? (
+      <main id="main">
+        {address ? (
           <Token key={address} address={address} initial={watch} back={home} />
-        ) : mode === "dev" ? (
-          <Builder initial={buy} />
         ) : (
-          <div className="hero">
-            <h1>
-              What if they <em>sell?</em>
-            </h1>
-            <p>Watch large wallets and see how a sale could move market cap.</p>
-            <form
-              className="search"
-              onSubmit={(e) => {
-                e.preventDefault();
-                load(input.trim());
-              }}
-            >
-              <Search size={21} />
-              <input
-                aria-label="Token contract address"
-                placeholder="Paste a Solana token address"
-                value={input}
-                onChange={(e) => write(e.target.value)}
-              />
-              <button>
-                Load token <ArrowRight size={17} />
-              </button>
-            </form>
-            {error && <p role="alert">{error}</p>}
-            <div className="samples">
-              Try a token{" "}
-              <button onClick={() => load(migratedSample)}>
-                <i />
-                SAN
-              </button>
-              <button onClick={() => load(sample)}>
-                <i />
-                GME
-              </button>
+          <>
+            <div className="hero">
+              <div>
+                <h1>
+                  What if the
+                  <br />
+                  top holders sell?
+                </h1>
+                <p>
+                  See how a large sale could move a Solana coin’s market cap,
+                  right on your chart. Aftershock is read-only and needs no
+                  wallet connection.
+                </p>
+                <a
+                  className="download"
+                  href="/downloads/aftershock-extension.zip"
+                  download
+                >
+                  <Download size={19} />
+                  Download Chrome Extension
+                </a>
+                <a href="/panel">
+                  Try it in the browser <ArrowUpRight size={16} />
+                </a>
+                {error && <p role="alert">{error}</p>}
+              </div>
+              <Preview />
             </div>
-            <a href="/overlay-demo">
-              <PanelsTopLeft size={16} />
-              Try the floating overlay <ArrowRight size={15} />
-            </a>
-          </div>
+            <section id="install">
+              <h2>Install Aftershock in Chrome</h2>
+              <ol>
+                {steps.map(([title, body]) => (
+                  <li key={title}>
+                    <h3>{title}</h3>
+                    <p>{body}</p>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </>
         )}
       </main>
     </div>

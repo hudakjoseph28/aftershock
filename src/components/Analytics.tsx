@@ -36,7 +36,7 @@ export function Analytics({
                 {top
                   ? percent((+top.tokenAmount / +s.supply) * 100)
                   : "Unknown"}{" "}
-                &nbsp; Dev · {dev(s)}{" "}
+                &nbsp; Creator · {dev(s)}{" "}
                 {s.creator?.wallet && short(s.creator.wallet)}
               </p>
               <details>

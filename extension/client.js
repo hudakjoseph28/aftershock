@@ -1,5 +1,6 @@
 (() => {
-  const base = "http://127.0.0.1:5321";
+  // Default API: the hosted Aftershock app. Dev override (hidden, no UI): chrome.storage.local.set({ base: "http://127.0.0.1:5321" }) in the extension service worker console.
+  const base = "https://aftershock.apps.grok.bot";
   const isPump = (hostname) =>
     hostname === "pump.fun" || hostname.endsWith(".pump.fun");
   function detect(url) {

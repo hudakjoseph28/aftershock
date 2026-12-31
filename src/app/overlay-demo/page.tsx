@@ -47,8 +47,7 @@ export default function Demo() {
     [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [cap, setCap] = useState(true),
     [usd, setUsd] = useState(true),
-    [frame, setFrame] = useState(5),
-    [enabled, setEnabled] = useState(true);
+    [frame, setFrame] = useState(5);
   const [shapes, setShapes] = useState<Shape[]>([]);
   useEffect(() => {
     const root = mount.current!;
@@ -103,7 +102,7 @@ export default function Demo() {
   const last = bars.at(-1);
   useEffect(() => {
     setShapes([]);
-    if (!enabled || !s || !last) return;
+    if (!s || !last) return;
     const map = new Map<number, Shape>();
     let id = 0,
       alive = true;
@@ -144,7 +143,7 @@ export default function Demo() {
       alive = false;
       delete host.tradingViewApi;
     };
-  }, [s, currency, cap, frame, enabled, factor, last]);
+  }, [s, currency, cap, frame, factor, last]);
   const visible = bars.slice(-80);
   const levels = [
     ...visible.flatMap((c) => [+c.low * factor, +c.high * factor]),
@@ -174,7 +173,7 @@ export default function Demo() {
         <Link href="/">
           <ArrowLeft size={15} /> Aftershock
         </Link>
-        <span>Overlay demo</span>
+        <span>Chart preview</span>
         <nav>
           {tokens.map((m, i) => (
             <button
@@ -196,7 +195,7 @@ export default function Demo() {
           <Activity color="#bea3ff" />
           <strong>{s?.symbol || token.slice(0, 6)}</strong>
           <span>{s?.primaryPool.dex} · Solana</span>
-          {snapshot?.fixture && <em>Demo fixture</em>}
+          {snapshot?.fixture && <em>Sample data</em>}
         </div>
         <section>
           <nav>
@@ -214,9 +213,6 @@ export default function Demo() {
               {cap ? "Market cap" : "Price"} ⇅
             </button>
             <button onClick={() => setUsd(!usd)}>{currency} ⇅</button>
-            <button aria-pressed={enabled} onClick={() => setEnabled(!enabled)}>
-              Chart API {enabled ? "on" : "off"}
-            </button>
           </nav>
           <div data-aftershock-chart="" className={styles.plot}>
             {last ? (
@@ -312,7 +308,7 @@ export default function Demo() {
           </div>
         </section>
         <footer>
-          Simulated host · Drag a holder from Aftershock onto the chart to
+          Drag a holder from Aftershock onto the chart to
           preview a sell.
         </footer>
         <h3>Market history</h3>

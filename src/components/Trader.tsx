@@ -726,7 +726,7 @@ function Workspace({
       <>
         {head}
         <div className="between">
-          {cash(s, cap)} <span>Dev · {enriching ? "Loading…" : dev(s)}</span>
+          {cash(s, cap)} <span>Creator · {enriching ? "Loading…" : dev(s)}</span>
         </div>
         {banner}
         {flags?.safeSize && <SafeSize address={address} mint={s.mint} />}
@@ -747,7 +747,7 @@ function Workspace({
   const stats = [
     ["Market cap", cash(s, cap)],
     ["Liquidity · quote reserve", cash(s, +s.pool.quoteReserve)],
-    ["Dev holding", enriching ? "Loading…" : dev(s)],
+    ["Creator holding", enriching ? "Loading…" : dev(s)],
     [
       "Top 10",
       enriching

@@ -2,8 +2,9 @@
   "manifest_version": 3,
   "name": "Aftershock",
   "version": "6.0.0",
-  "description": "Read-only Solana holder analysis with a local Aftershock server.",
+  "description": "Read-only Solana holder analysis: see what a top-holder sell would do to the chart.",
   "host_permissions": [
+    "https://aftershock.apps.grok.bot/*",
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],

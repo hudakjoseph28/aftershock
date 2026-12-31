@@ -90,7 +90,10 @@ function parseRequest(body: WhatIfRequest):
   }
   let partialShareBps = 2500;
   if (body.partialShareBps !== undefined) {
-    const parsedPartial = asInt(body.partialShareBps);
+    const parsedPartial =
+      typeof body.partialShareBps === "string"
+        ? null
+        : asInt(body.partialShareBps);
     if (parsedPartial === null || parsedPartial < 1 || parsedPartial > 10_000) {
       return fail(
         "invalid-request",
@@ -100,7 +103,8 @@ function parseRequest(body: WhatIfRequest):
     }
     partialShareBps = parsedPartial;
   }
-  const shareSoldBpsRaw = asInt(body.shareSoldBps);
+  const shareSoldBpsRaw =
+    typeof body.shareSoldBps === "string" ? null : asInt(body.shareSoldBps);
   let shareSoldBps = shareSoldBpsRaw;
   if (mode === "partial") {
     if (body.partialShareBps !== undefined) {
@@ -245,6 +249,18 @@ function parseRequest(body: WhatIfRequest):
     organicBuyLookbackSeconds,
     partialShareBps,
   };
+}
+
+function uiToAtoms(amount: string, decimals: number): bigint | null {
+  const text = String(amount ?? "").trim();
+  if (!/^\d+(\.\d+)?$/.test(text)) return null;
+  const [whole, frac = ""] = text.split(".");
+  const digits = whole + (frac + "0".repeat(decimals)).slice(0, decimals);
+  try {
+    return BigInt(digits);
+  } catch {
+    return null;
+  }
 }
 
 async function readWalletBagAtoms(
@@ -393,7 +409,21 @@ async function selectSellers(params: {
       try {
         bag = await readWalletBagAtoms(wallet, params.mint);
       } catch {
-        bag = BigInt(0);
+        // A failed balance read is not an empty bag. Fall back to the holder
+        // snapshot; if the wallet is not listed there either, report the read
+        // failure instead of claiming the wallet has nothing to sell.
+        const listed = [...holders.holders, ...holders.inventory].find(
+          (row) => row.owner === wallet || row.wallet === wallet,
+        );
+        const fallback = listed ? uiToAtoms(listed.amount, decimals) : null;
+        if (fallback === null) {
+          return fail(
+            "holders-unavailable",
+            "Could not read this wallet's token balance. Try again.",
+            "wallets",
+          );
+        }
+        bag = fallback;
       }
       const sold = shareOfBag(bag, shareSoldBps);
       soldAtoms += sold;

@@ -1,33 +1,73 @@
-<!doctype html><meta charset="utf-8" /><title>Aftershock settings</title>
-<style>
-  body {
-    width: 285px;
-    background: #14161e;
-    color: white;
-    padding: 12px;
-    font: 14px system-ui;
-  }
-  input,
-  button {
-    padding: 9px;
-    background: #252834;
-    color: white;
-    border: 0;
-    border-radius: 6px;
-    margin: 9px 0;
-  }
-  input {
-    width: 92%;
-  }
-  button {
-    background: #7957dc;
-    cursor: pointer;
-  }
-</style>
-<h3>Aftershock</h3>
-<form>
-  <label>API base URL<input type="url" required /></label
-  ><button>Save server</button> <output></output>
-</form>
-<script src="client.js"></script>
-<script src="options.js"></script>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Aftershock</title>
+    <style>
+      body {
+        width: 280px;
+        margin: 0;
+        background: #111219;
+        color: #f5f6fb;
+        padding: 18px;
+        font:
+          13px/1.55 system-ui,
+          sans-serif;
+      }
+      h1 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 18px;
+        margin: 0;
+        letter-spacing: -0.5px;
+      }
+      p {
+        margin: 8px 0 16px;
+        color: #bcc0cf;
+      }
+      strong {
+        color: white;
+        white-space: nowrap;
+      }
+      section {
+        border-top: 1px solid #ffffff18;
+        padding-top: 14px;
+      }
+      a {
+        color: #cabaff;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>
+      <svg width="24" height="23" viewBox="0 0 34 32" aria-hidden="true">
+        <path fill="#9864ff" d="M0 14h5v6H0zM7 8h5v17H7z" />
+        <path fill="#ed56a4" d="M14 1h6v30h-6z" />
+        <path fill="#ff9148" d="M22 9h5v14h-5zM29 13h5v6h-5z" />
+      </svg>
+      Aftershock
+    </h1>
+    <p>Preview the impact of large Solana token sales.</p>
+    <section>
+      <strong>Open the floating panel</strong>
+      <p>
+        Open a coin on Axiom, GMGN, Dexscreener, fomo or pump.fun. With the
+        chart tab focused, press
+        <strong id="shortcut">Alt + Shift + A</strong> or reload the tab.
+      </p>
+      <a
+        href="https://aftershock.apps.grok.bot/panel"
+        target="_blank"
+        rel="noopener noreferrer"
+        >Try it in the browser ↗</a
+      >
+    </section>
+    <script src="options.js"></script>
+  </body>
+</html>

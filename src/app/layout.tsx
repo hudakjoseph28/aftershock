@@ -1,7 +1,7 @@
 import { BRAND_NAME, MARK } from "@/lib/brand";
 import "./globals.css";
 export const metadata = {
-  title: BRAND_NAME + " · Wallet analysis & launch rehearsal",
+  title: BRAND_NAME + " · Solana holder risk for Chrome",
   icons: { icon: "data:image/svg+xml," + encodeURIComponent(MARK) },
 };
 export default function Layout({ children }: { children: React.ReactNode }) {

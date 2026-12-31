@@ -26,6 +26,12 @@ section,
   overflow-wrap: anywhere;
 }
 section {
+  background: rgba(16, 18, 27, 0.68);
+  -webkit-backdrop-filter: blur(9px) saturate(125%);
+  backdrop-filter: blur(9px) saturate(125%);
+  border-color: rgba(230, 233, 255, 0.2);
+  color: #fafaff;
+  text-shadow: 0 1px 3px #0009;
   width: min(324px, 100vw);
   right: 18px;
   top: min(11vh, 96px);
@@ -67,7 +73,7 @@ header {
   cursor: move;
   user-select: none;
   touch-action: none;
-  background: #1d1f29;
+  background: #25283766;
   border-bottom: 1px solid #30323c;
   font-size: 14px;
 }
@@ -131,7 +137,7 @@ header {
 .labels,
 .factor,
 .row > div.grow {
-  color: #a4a9be;
+  color: #c7cbdd;
   font-size: 11px;
 }
 .title {
@@ -328,7 +334,7 @@ details,
   margin-top: 7px;
 }
 input {
-  background: #10121a;
+  background: #10121a66;
   border: 1px solid #353849;
   color: #eee;
   font: inherit;
@@ -341,7 +347,7 @@ input {
 .safe,
 .modes,
 .toast {
-  background: #20232e;
+  background: #20232e77;
   border: 1px solid #343846;
   border-radius: 8px;
 }
@@ -374,7 +380,7 @@ button[aria-pressed="true"] {
 .options select {
   font: inherit;
   color: inherit;
-  background: #11131a;
+  background: #11131a77;
   border: 1px solid #373946;
   border-radius: 5px;
   padding: 4px;

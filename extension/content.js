@@ -194,13 +194,19 @@
       if (path === "resolve" && res.offline) {
         fixture = globalThis.aftershockFixture(address);
         if (fixture) {
-          badge.textContent = "Demo fixture";
+          badge.textContent = "Sample data";
           setTimeout(retryLive, 15000);
           return fixture(path, body);
         }
       }
-      if (res.error)
-        throw Object.assign(Error(res.error), { status: res.status });
+      if (res.error) {
+        const message = res.offline
+          ? "Live data unavailable. Try again shortly."
+          : /^API\b/.test(res.error)
+            ? "Could not load data. Try again."
+            : res.error;
+        throw Object.assign(Error(message), { status: res.status });
+      }
       return res.value;
     }
     try {
@@ -401,7 +407,7 @@
           after: +q?.after.priceQuote,
           candles: q?.candles || [],
           label:
-            (fixture ? "Demo fixture · " : "") +
+            (fixture ? "Sample data · " : "") +
             "Aftershock " +
             (q?.percentMoveBps ?? 0) / 100 +
             "%",
@@ -413,7 +419,7 @@
           const status = JSON.parse(e.detail);
           unit.textContent = status.ready
             ? "Chart · " + status.unit + " · host close"
-            : "Chart API unavailable";
+            : "Chart unavailable";
           if (connected !== status.ready) {
             connected = status.ready;
             fallback.replaceChildren(...(connected ? [] : [mini(s, q)]));
@@ -997,8 +1003,21 @@
         );
     }
   }
+  function openPanel(event) {
+    if (
+      event.code !== "KeyA" || !event.altKey || !event.shiftKey ||
+      event.ctrlKey || event.metaKey || event.repeat || event.defaultPrevented ||
+      event.target.closest?.("input, textarea, select, [contenteditable]")
+    ) return;
+    sync();
+    if (box.hidden || !host.isConnected) return;
+    event.preventDefault();
+    setCollapsed(false);
+    fit();
+  }
   function sync() {
     if (!host.isConnected) {
+      window.removeEventListener("keydown", openPanel);
       clearInterval(timer);
       session?.abort();
       observer.disconnect();
@@ -1019,6 +1038,7 @@
   }
   let timer, routeObserver;
   function init() {
+    if (!demo) window.addEventListener("keydown", openPanel);
     if (pump) {
       // Chrome fires currententrychange for pushState and replaceState across worlds.
       window.navigation?.addEventListener("currententrychange", sync);
