@@ -1,3 +1,17 @@
+function expandExponent(value: string): string {
+  const m = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(value);
+  if (!m) return value;
+  const [, sign, int, frac = "", expText] = m;
+  const exp = Number(expText);
+  const digits = int + frac;
+  const point = int.length + exp;
+  let out: string;
+  if (point <= 0) out = "0." + "0".repeat(-point) + digits;
+  else if (point >= digits.length) out = digits + "0".repeat(point - digits.length);
+  else out = digits.slice(0, point) + "." + digits.slice(point);
+  return sign + out;
+}
+
 import { atomsToUi, trimDecimal, uiNumberToDecimal } from "@/lib/live-token/amounts";
 
 const ZERO = BigInt(0);
@@ -7,7 +21,7 @@ export const SEARCH_STEP_LAMPORTS = BigInt(1_000_000); // 0.001 SOL
 export const MAX_SEARCH_LAMPORTS = BigInt(100_000) * LAMPORTS_PER_SOL;
 
 export function parseUiToAtoms(value: string, decimals: number): bigint {
-  const trimmed = value.trim();
+  const trimmed = expandExponent(value.trim());
   if (!trimmed || !/^\d+(\.\d+)?$/.test(trimmed)) {
     return ZERO;
   }

@@ -67,7 +67,7 @@ export async function call(pathname, opts = {}) {
         signal: AbortSignal.timeout(timeoutMs),
         redirect: "manual",
       });
-    } catch {
+    } catch (e) {
       return { status: 0, ms: Date.now() - t0, error: String(e?.name === "TimeoutError" ? "timeout" : e), json: null, text: "", headers: new Headers() };
     }
     const text = await res.text().catch(() => "");
@@ -215,7 +215,7 @@ export async function runShard(name, checks, outDir) {
           if (note !== undefined) row.note = typeof note === "string" ? note : JSON.stringify(note);
           else delete row.note;
           break;
-        } catch {
+        } catch (e) {
           const msg = String(e?.message ?? e);
           row.note = msg.slice(0, 400);
           if (isUpstreamLimit(msg) && attempts <= 3) {

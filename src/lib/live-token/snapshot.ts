@@ -5,6 +5,20 @@ import type {
   LiveTokenSnapshot,
   SuspectedBundle,
 } from "./contract";
+
+function expandExponent(value: string): string {
+  const m = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(value);
+  if (!m) return value;
+  const [, sign, int, frac = "", expText] = m;
+  const exp = Number(expText);
+  const digits = int + frac;
+  const point = int.length + exp;
+  let out: string;
+  if (point <= 0) out = "0." + "0".repeat(-point) + digits;
+  else if (point >= digits.length) out = digits + "0".repeat(point - digits.length);
+  else out = digits.slice(0, point) + "." + digits.slice(point);
+  return sign + out;
+}
 import { excludedRowsFromInventory, stampSellableHolder } from "./exclusions";
 import { supplyShareBps } from "./amounts";
 import { buildHolderGroups } from "./groups";
@@ -96,7 +110,7 @@ function bundleTokenAtoms(
   decimals: number,
 ): bigint {
   return bundle.wallets.reduce((sum, wallet) => {
-    const [whole, frac = ""] = wallet.amount.split(".");
+    const [whole, frac = ""] = expandExponent(String(wallet.amount ?? "").trim()).split(".");
     return (
       sum +
       BigInt(whole || "0") * BigInt(10) ** BigInt(decimals) +

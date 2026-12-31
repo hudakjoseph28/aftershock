@@ -1,6 +1,20 @@
 import type { HolderGroup, LiveHolder } from "./contract";
 import { supplyShareBps } from "./amounts";
 
+function expandExponent(value: string): string {
+  const m = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(value);
+  if (!m) return value;
+  const [, sign, int, frac = "", expText] = m;
+  const exp = Number(expText);
+  const digits = int + frac;
+  const point = int.length + exp;
+  let out: string;
+  if (point <= 0) out = "0." + "0".repeat(-point) + digits;
+  else if (point >= digits.length) out = digits + "0".repeat(point - digits.length);
+  else out = digits.slice(0, point) + "." + digits.slice(point);
+  return sign + out;
+}
+
 function sumUi(amounts: string[]): string {
   // Holder amounts are already UI decimals. Sum with integer math on a padded scale.
   const scale = 18;
@@ -8,7 +22,7 @@ function sumUi(amounts: string[]): string {
   for (const amount of amounts) {
     const negative = amount.startsWith("-");
     const raw = negative ? amount.slice(1) : amount;
-    const [whole, fraction = ""] = raw.split(".");
+    const [whole, fraction = ""] = expandExponent(String(raw ?? "").trim()).split(".");
     const padded = (fraction + "0".repeat(scale)).slice(0, scale);
     const atoms =
       BigInt(whole || "0") * BigInt(10) ** BigInt(scale) + BigInt(padded || "0");
@@ -90,7 +104,7 @@ export function buildHolderGroups(
 
 function uiToScaled(amount: string): bigint {
   const scale = 18;
-  const [whole, fraction = ""] = amount.split(".");
+  const [whole, fraction = ""] = expandExponent(String(amount ?? "").trim()).split(".");
   const padded = (fraction + "0".repeat(scale)).slice(0, scale);
   return (
     BigInt(whole || "0") * BigInt(10) ** BigInt(scale) + BigInt(padded || "0")

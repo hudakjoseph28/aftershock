@@ -17,8 +17,23 @@ import {
 import { PUMPFUN_FEE_BPS } from "./pumpfun";
 import { USDC_MINT, WRAPPED_SOL_MINT } from "./constants";
 
+function expandExponent(value: string): string {
+  const m = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(value);
+  if (!m) return value;
+  const [, sign, int, frac = "", expText] = m;
+  const exp = Number(expText);
+  const digits = int + frac;
+  const point = int.length + exp;
+  let out: string;
+  if (point <= 0) out = "0." + "0".repeat(-point) + digits;
+  else if (point >= digits.length) out = digits + "0".repeat(point - digits.length);
+  else out = digits.slice(0, point) + "." + digits.slice(point);
+  return sign + out;
+}
+
 function uiToAtoms(amount: string, decimals: number): bigint {
-  const [whole, frac = ""] = amount.split(".");
+  // Tiny reserves can arrive in exponent form ("1e-9"); expand before parsing.
+  const [whole, frac = ""] = expandExponent(String(amount ?? "").trim()).split(".");
   return (
     BigInt(whole || "0") * BigInt(10) ** BigInt(decimals) +
     BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0")
