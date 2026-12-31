@@ -5,11 +5,14 @@ import {
   DEFAULT_CANDLE_INTERVAL_SECONDS,
   DEFAULT_CANDLE_LIMIT,
   GECKO_OHLCV_BASE,
+  GECKO_POOL_BASE,
   MAX_CANDLE_LIMIT,
 } from "./constants";
 import { uiNumberToDecimal } from "./amounts";
 import { readCache, readFreshCache, writeCache } from "./cache";
 import { fetchJson } from "./rpc";
+import { loadCurveSwapTrades } from "./curve-swaps";
+import { bucketTradesToCandles, type CandleTrade } from "./trade-candles";
 import type { CandleLoad, ResolvedLiveMarket } from "./types";
 
 interface GeckoOhlcv {
@@ -141,6 +144,80 @@ async function fetchGecko(
   return { candles: parseGecko(response.body, limit), status: 200 };
 }
 
+interface GeckoTradeRow {
+  attributes?: {
+    block_timestamp?: string;
+    kind?: string;
+    from_token_amount?: string;
+    to_token_amount?: string;
+    price_from_in_currency_token?: string;
+    price_to_in_currency_token?: string;
+  };
+}
+
+function isBondingCurveMarket(market: ResolvedLiveMarket): boolean {
+  if (
+    market.activeVenue === "pumpfun-curve" ||
+    market.activeVenue === "dbc" ||
+    market.migrated === false
+  ) {
+    return true;
+  }
+  const dex = `${market.dex} ${market.discoveredPrimary?.dex ?? ""}`.toLowerCase();
+  return /pumpfun|pump-fun|launchlab|letsbonk|bonk-fun|meteora-dbc|bags/.test(dex);
+}
+
+function okLoad(cacheKey: string, candles: Candle[], source: string): CandleLoad {
+  const stored = writeCache(cacheKey, candles, source);
+  return {
+    candles,
+    freshness: {
+      status: "ok",
+      fetchedAtUnix: stored.fetchedAtUnix,
+      source: stored.source,
+    },
+  };
+}
+
+async function fetchGeckoTrades(pool: string): Promise<CandleTrade[]> {
+  const response = await fetchJson(`${GECKO_POOL_BASE}/${pool}/trades`);
+  if (response.status !== 200) {
+    return [];
+  }
+  const rows = (response.body as { data?: GeckoTradeRow[] } | null)?.data;
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  const trades: CandleTrade[] = [];
+  for (const row of rows) {
+    const attr = row.attributes;
+    if (!attr) continue;
+    const kind = (attr.kind ?? "").toLowerCase();
+    if (kind !== "buy" && kind !== "sell") continue;
+    const t = Math.floor(Date.parse(attr.block_timestamp ?? "") / 1000);
+    const tokenAmount = Number(
+      kind === "buy" ? attr.to_token_amount : attr.from_token_amount,
+    );
+    const quoteAmount = Number(
+      kind === "buy" ? attr.from_token_amount : attr.to_token_amount,
+    );
+    const priced = Number(
+      kind === "buy"
+        ? attr.price_to_in_currency_token
+        : attr.price_from_in_currency_token,
+    );
+    const price =
+      Number.isFinite(priced) && priced > 0
+        ? priced
+        : tokenAmount > 0
+          ? quoteAmount / tokenAmount
+          : 0;
+    if (!(t > 0) || !(price > 0) || !(quoteAmount > 0)) continue;
+    trades.push({ t, price, volumeQuote: quoteAmount });
+  }
+  return trades;
+}
+
 async function fetchDamm(
   pool: string,
   intervalSeconds: number,
@@ -197,30 +274,38 @@ export async function loadCandles(
   try {
     const gecko = await fetchGecko(pool, intervalSeconds, limit);
     if (gecko.status === 200 && gecko.candles.length > 0) {
-      const stored = writeCache(cacheKey, gecko.candles, "geckoterminal");
-      return {
-        candles: gecko.candles,
-        freshness: {
-          status: "ok",
-          fetchedAtUnix: stored.fetchedAtUnix,
-          source: stored.source,
-        },
-      };
+      return okLoad(cacheKey, gecko.candles, "geckoterminal");
     }
 
     if (market.activeVenue === "damm-v2") {
       const damm = await fetchDamm(pool, intervalSeconds, limit);
       if (damm.status === 200 && damm.candles.length > 0) {
-        const stored = writeCache(cacheKey, damm.candles, "damm-v2-api");
-        return {
-          candles: damm.candles,
-          freshness: {
-            status: "ok",
-            fetchedAtUnix: stored.fetchedAtUnix,
-            source: stored.source,
-          },
-        };
+        return okLoad(cacheKey, damm.candles, "damm-v2-api");
       }
+    }
+
+    if (isBondingCurveMarket(market)) {
+      try {
+        const swaps = await loadCurveSwapTrades({
+          mint: market.mint,
+          pool,
+          quoteMint: market.quoteMint,
+          baseVault: market.baseVault,
+          quoteVault: market.quoteVault,
+        });
+        const candles = bucketTradesToCandles(swaps, intervalSeconds, limit);
+        if (candles.length > 0) {
+          return okLoad(cacheKey, candles, "on-chain-swaps");
+        }
+      } catch {
+        // Fall through to the keyless trade tape when RPC history is thin or busy.
+      }
+    }
+
+    const tape = await fetchGeckoTrades(pool);
+    const tradeCandles = bucketTradesToCandles(tape, intervalSeconds, limit);
+    if (tradeCandles.length > 0) {
+      return okLoad(cacheKey, tradeCandles, "geckoterminal-trades");
     }
 
     const reason =
