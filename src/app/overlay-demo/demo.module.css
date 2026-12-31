@@ -1,0 +1,128 @@
+.demo {
+  background: #0c0e14;
+  min-height: 100vh;
+  color: #e7e8f3;
+  font-size: 13px;
+}
+.demo header,
+.demo nav,
+.info,
+.demo a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.demo header {
+  padding: 14px 3%;
+  border-bottom: 1px solid #242734;
+  background: #12141c;
+}
+.demo a {
+  color: #eeeaff;
+  font-weight: 650;
+  text-decoration: none;
+  font-size: 16px;
+}
+.demo header nav {
+  margin-left: auto;
+}
+.demo nav {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.demo button {
+  padding: 6px 11px;
+  border-radius: 6px;
+  color: #a6aec6;
+  background: #1b1e29;
+  cursor: pointer;
+}
+.demo button:hover,
+.demo button[aria-pressed="true"] {
+  background: #302947;
+  color: #cfbdff;
+}
+.demo article {
+  padding: 22px 370px 48px 3%;
+}
+.info {
+  margin-bottom: 16px;
+}
+.info strong {
+  font-size: 22px;
+}
+.demo span,
+.demo footer,
+.demo th {
+  color: #929ab2;
+}
+.demo em {
+  font-size: 11px;
+  color: #ffbf86;
+  font-style: normal;
+}
+.demo section {
+  border: 1px solid #252936;
+  background: #11141c;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.demo section nav {
+  padding: 10px;
+  border-bottom: 1px solid #242734;
+}
+.demo section nav button:last-child {
+  margin-left: auto;
+}
+.plot {
+  height: clamp(300px, 50vh, 640px);
+  padding: 8px;
+}
+.plot svg {
+  width: 100%;
+  height: 100%;
+}
+.plot text {
+  fill: #9ba6bf;
+  font:
+    13px GeistMono,
+    monospace;
+}
+.demo footer {
+  margin: 10px 0 24px;
+}
+.demo table {
+  width: 100%;
+  text-align: right;
+  border-collapse: collapse;
+}
+.demo :is(td, th) {
+  padding: 8px;
+  border-bottom: 1px solid #20242e;
+}
+.demo :is(td, th):first-child {
+  text-align: left;
+}
+@media (max-width: 760px) {
+  .demo article {
+    padding: 10px;
+  }
+  .demo header span,
+  .demo table,
+  .demo h3 {
+    display: none;
+  }
+  .plot {
+    height: 24vh;
+  }
+  .demo button {
+    font-size: 11px;
+    padding: 4px;
+  }
+  .info {
+    margin-bottom: 4px;
+  }
+  .demo article {
+    padding-bottom: 55vh;
+  }
+}

@@ -1,137 +1,347 @@
 "use client";
 import Link from "next/link";
-import { useState, useEffect } from "react";
-import { sample, migratedSample } from "@/lib/model";
-import type { Candle } from "@/lib/engine/contract";
-import { history, type Bar } from "@/lib/chartData";
-import { MarketChart } from "@/components/MarketChart";
-import { short } from "@/lib/analysis";
+import { useMemo, useEffect, useRef, useState } from "react";
+import { Activity, ArrowLeft, ChartCandlestick } from "lucide-react";
+import styles from "./demo.module.css";
+
+const tokens = [
+  "2hLvoft3xug6DCKFoZvdoc3FcVvUn3iFmk7LMg1rBAGS",
+  "6n4ev4EuFt4E782kJm4kg4D1ENVJmPCzwSA9WiqaGrHh",
+];
+type Bar = {
+  t: number;
+  open: string;
+  close: string;
+  high: string;
+  low: string;
+  volumeQuote: string;
+};
+type Snapshot = {
+  s: {
+    mint: string;
+    symbol: string;
+    candles: Bar[];
+    supply: string;
+    marketCapQuote: string;
+    marketCapUsd: string;
+    primaryPool: { dex: string };
+  };
+  fixture: boolean;
+  quote: string;
+};
+type Point = { time: number; price: number };
+type Shape = {
+  points: Point[];
+  style: {
+    text?: string;
+    lock: boolean;
+    disableSave: boolean;
+    overrides: { linewidth: number };
+  };
+};
+type Host = Window & { tradingViewApi?: unknown };
 
 export default function Demo() {
-  const [token, set] = useState(migratedSample),
-    [bars, update] = useState<Bar[]>([]);
+  const mount = useRef<HTMLDivElement>(null);
+  const [token, setToken] = useState(tokens[0]),
+    [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [cap, setCap] = useState(true),
+    [usd, setUsd] = useState(true),
+    [frame, setFrame] = useState(5),
+    [enabled, setEnabled] = useState(true);
+  const [shapes, setShapes] = useState<Shape[]>([]);
   useEffect(() => {
-    const mint = new URLSearchParams(location.search).get("token");
-    if (mint === sample) set(sample);
-    else window.history.replaceState(null, "", "?token=" + migratedSample);
-    const script = document.createElement("script");
-    script.src = "/overlay-demo/assets/content.js";
-    script.dataset.aftershock = "demo";
-    document.getElementById("overlay-root")!.append(script);
-    return () => script.remove();
+    const root = mount.current!;
+    const change = () =>
+      setToken(new URL(location.href).searchParams.get("token") || tokens[0]);
+    if (!new URL(location.href).searchParams.get("token"))
+      history.replaceState(null, "", "?token=" + tokens[0]);
+    change();
+    const read = (e: Event) =>
+      setSnapshot(JSON.parse((e as CustomEvent).detail));
+    window.addEventListener("as:snapshot", read);
+    window.addEventListener("popstate", change);
+    let stopped = false;
+    const load = (files: string[]) => {
+      const name = files.shift();
+      if (!name || stopped) return;
+      const script = document.createElement("script");
+      script.src = "/overlay-demo/assets/" + name + ".js";
+      script.dataset.aftershock = "demo";
+      script.onload = () => load(files);
+      root.append(script);
+    };
+    load(["client", "fixtures", "bridge", "content"]);
+    return () => {
+      stopped = true;
+      root.replaceChildren();
+      window.removeEventListener("as:snapshot", read);
+      window.removeEventListener("popstate", change);
+    };
   }, []);
-  useEffect(() => {
-    update([]);
-    function onCandles(event: MessageEvent) {
-      if (
-        event.origin !== location.origin ||
-        event.data?.type !== "aftershock-candles" ||
-        event.data.mint !== token ||
-        !Array.isArray(event.data.candles)
-      )
-        return;
-      update(history(event.data.candles as Candle[]));
+  const s = snapshot?.s;
+  const dollar =
+    usd && Number(s?.marketCapUsd) > 0 && Number(s?.marketCapQuote) > 0;
+  const factor =
+    (cap ? Number(s?.supply) : 1) *
+    (dollar ? Number(s?.marketCapUsd) / Number(s?.marketCapQuote) : 1);
+  const currency = dollar ? "USD" : snapshot?.quote;
+  const bars = useMemo(() => {
+    const bars: Bar[] = [];
+    for (const c of s?.candles || []) {
+      const t = Math.floor(c.t / (frame * 60)) * frame * 60,
+        prev = bars.at(-1);
+      if (prev?.t === t) {
+        prev.high = String(Math.max(+prev.high, +c.high));
+        prev.low = String(Math.min(+prev.low, +c.low));
+        prev.close = c.close;
+        prev.volumeQuote = String(+prev.volumeQuote + Number(c.volumeQuote));
+      } else bars.push({ ...c, t });
     }
-    window.addEventListener("message", onCandles);
-    return () => window.removeEventListener("message", onCandles);
-  }, [token]);
+    return bars;
+  }, [s, frame]);
+  const last = bars.at(-1);
+  useEffect(() => {
+    setShapes([]);
+    if (!enabled || !s || !last) return;
+    const map = new Map<number, Shape>();
+    let id = 0,
+      alive = true;
+    function createMultipointShape(points: Point[], style: Shape["style"]) {
+      if (!style.lock || !style.disableSave) throw Error("Unsafe drawing");
+      map.set(++id, { points, style });
+      if (alive) setShapes([...map.values()]);
+      return id;
+    }
+    const chart = {
+      symbol: () => [s.mint, currency, cap ? "MCAP" : "PRICE"].join("/"),
+      resolution: () => String(frame),
+      exportData: async () => ({
+        data: [
+          [
+            last.t,
+            +last.open * factor,
+            +last.high * factor,
+            +last.low * factor,
+            +last.close * factor,
+          ],
+        ],
+      }),
+      createMultipointShape,
+      createShape: (p: Point, style: Shape["style"]) =>
+        createMultipointShape([p], style),
+      createOrderLine: () => {
+        throw Error("Standalone library");
+      },
+      removeEntity(i: number) {
+        map.delete(i);
+        if (alive) setShapes([...map.values()]);
+      },
+    };
+    const host = window as Host;
+    host.tradingViewApi = { activeChart: () => chart };
+    return () => {
+      alive = false;
+      delete host.tradingViewApi;
+    };
+  }, [s, currency, cap, frame, enabled, factor, last]);
+  const visible = bars.slice(-80);
+  const levels = [
+    ...visible.flatMap((c) => [+c.low * factor, +c.high * factor]),
+    ...shapes.flatMap((shape) => shape.points.map((p) => p.price)),
+  ];
+  const high = Math.max(...levels),
+    low = Math.min(...levels),
+    range = high - low || 1;
+  const step = 880 / (visible.length + 12);
+  const y = (v: number) => 35 + (340 * (high - v)) / range;
+  const x = (t: number) =>
+    step * (visible.length + (t - (last?.t || 0)) / (frame * 60));
+  const maxVolume = Math.max(...visible.map((c) => +c.volumeQuote), 1);
+  const format = (n: number) =>
+    n.toLocaleString("en-US", {
+      maximumSignificantDigits: 4,
+      notation: "compact",
+    });
+  const time = (t: number) =>
+    new Date(t * 1000).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   return (
-    <main id="main" className="terminal">
-      <div id="overlay-root" />
-      <div className="row">
-        <Link href="/">← Home</Link>
-        <small>Overlay demo — simulates Axiom / Dexscreener page</small>
-        <div className="chips">
-          {[migratedSample, sample].map((mint, i) => (
+    <main id="main" className={styles.demo}>
+      <header>
+        <Link href="/">
+          <ArrowLeft size={15} /> Aftershock
+        </Link>
+        <span>Overlay demo</span>
+        <nav>
+          {tokens.map((m, i) => (
             <button
-              key={mint}
-              aria-pressed={mint === token}
+              key={m}
+              aria-pressed={m === token}
               onClick={() => {
-                window.history.replaceState(null, "", "?token=" + mint);
-                set(mint);
+                history.pushState(null, "", "?token=" + m);
+                setToken(m);
               }}
             >
-              {i ? "GME" : "SAN"}
+              {i ? "6n4ev…GrHh" : "SAN"}
             </button>
           ))}
+        </nav>
+      </header>
+      <div ref={mount} />
+      <article>
+        <div className={styles.info}>
+          <Activity color="#bea3ff" />
+          <strong>{s?.symbol || token.slice(0, 6)}</strong>
+          <span>{s?.primaryPool.dex} · Solana</span>
+          {snapshot?.fixture && <em>Demo fixture</em>}
         </div>
-      </div>
-      <h2>
-        {token === sample ? "GME" : "SAN"}{" "}
-        <small>{short(token)} &nbsp; / &nbsp; SOL · 5m</small>
-      </h2>
-      {bars.length ? <MarketChart bars={bars} /> : <Backdrop />}
-      <h3>Market history</h3>
-      <table className="history">
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Close (SOL)</th>
-            <th>Volume (SOL)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {bars
-            .slice(-8)
-            .reverse()
-            .map((b) => (
-              <tr key={b.t}>
-                <td>{new Date(b.t * 1000).toLocaleString()}</td>
-                <td>
-                  {b.close.toLocaleString("en-US", {
-                    maximumSignificantDigits: 6,
-                  })}
-                </td>
-                <td>
-                  {b.volume.toLocaleString("en-US", {
-                    maximumSignificantDigits: 5,
-                  })}
-                </td>
-              </tr>
+        <section>
+          <nav>
+            <ChartCandlestick size={18} />
+            {[5, 15].map((n) => (
+              <button
+                key={n}
+                aria-pressed={frame === n}
+                onClick={() => setFrame(n)}
+              >
+                {n}m
+              </button>
             ))}
-        </tbody>
-      </table>
+            <button onClick={() => setCap(!cap)}>
+              {cap ? "Market cap" : "Price"} ⇅
+            </button>
+            <button onClick={() => setUsd(!usd)}>{currency} ⇅</button>
+            <button aria-pressed={enabled} onClick={() => setEnabled(!enabled)}>
+              Chart API {enabled ? "on" : "off"}
+            </button>
+          </nav>
+          <div data-aftershock-chart="" className={styles.plot}>
+            {last ? (
+              <svg
+                viewBox="0 0 980 490"
+                preserveAspectRatio="none"
+                role="img"
+                aria-label="Simulated TradingView chart"
+              >
+                {Array.from({ length: 6 }, (_, i) => {
+                  const v = high - (range * i) / 5;
+                  return (
+                    <g key={i}>
+                      <path d={`M0 ${y(v)}h890`} stroke="#232733" />
+                      <text x="900" y={y(v) + 4}>
+                        {format(v)}
+                      </text>
+                    </g>
+                  );
+                })}
+                {visible.map((c, i) => {
+                  const px = x(c.t),
+                    a = y(+c.open * factor),
+                    b = y(+c.close * factor),
+                    color = a > b ? "#44d2ad" : "#f66b80",
+                    vol = (+c.volumeQuote / maxVolume) * 58;
+                  return (
+                    <g key={c.t} fill={color}>
+                      {i % 14 === 0 && (
+                        <>
+                          <path d={`M${px} 0v458`} stroke="#20232e" />
+                          <text x={px} y="480">
+                            {time(c.t)}
+                          </text>
+                        </>
+                      )}
+                      <line
+                        x1={px}
+                        x2={px}
+                        y1={y(+c.high * factor)}
+                        y2={y(+c.low * factor)}
+                        stroke={color}
+                      />
+                      <rect
+                        x={px - step * 0.35}
+                        width={step * 0.7}
+                        y={Math.min(a, b)}
+                        height={Math.max(1, Math.abs(a - b))}
+                      />
+                      <rect
+                        x={px - step * 0.35}
+                        width={step * 0.7}
+                        y={455 - vol}
+                        height={vol}
+                        opacity=".35"
+                      />
+                    </g>
+                  );
+                })}
+                {shapes.map(({ points: [a, b], style }, i) =>
+                  b ? (
+                    <line
+                      key={i}
+                      stroke="#ff87a3"
+                      opacity=".78"
+                      strokeWidth={style.overrides.linewidth}
+                      x1={x(a.time)}
+                      x2={x(b.time)}
+                      y1={y(a.price)}
+                      y2={y(b.price)}
+                    />
+                  ) : (
+                    <g key={i}>
+                      <path
+                        stroke="#ff87a3"
+                        strokeDasharray="5 4"
+                        d={`M0 ${y(a.price)}h890`}
+                      />
+                      <text
+                        x="12"
+                        y={y(a.price) - 8}
+                        style={{ fill: "#ff9bb1" }}
+                      >
+                        {style.text} · {format(a.price)}
+                      </text>
+                    </g>
+                  ),
+                )}
+              </svg>
+            ) : (
+              <p>Waiting for market data…</p>
+            )}
+          </div>
+        </section>
+        <footer>
+          Simulated host · Drag a holder from Aftershock onto the chart to
+          preview a sell.
+        </footer>
+        <h3>Market history</h3>
+        <table>
+          <thead>
+            <tr>
+              {["Time", "Open", "High", "Low", "Close", "Volume"].map((v) => (
+                <th key={v}>{v}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visible
+              .slice(-6)
+              .reverse()
+              .map((c) => (
+                <tr key={c.t}>
+                  <td>{time(c.t)}</td>
+                  {[c.open, c.high, c.low, c.close].map((v, i) => (
+                    <td key={i}>{format(+v * factor)}</td>
+                  ))}
+                  <td>
+                    {format(+c.volumeQuote)} {snapshot?.quote}
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </article>
     </main>
-  );
-}
-// Decorative terminal illustration only. Never supplied to the analysis panel.
-function Backdrop() {
-  const value = (i: number) =>
-    330 -
-    i * 1.5 +
-    Math.sin(i * 0.105) * 57 +
-    Math.sin(i * 0.36) * 19 +
-    Math.sin(i * 2.23) * 9;
-  return (
-    <div className="mock">
-      <small>Illustrative backdrop · awaiting market data</small>
-      <svg viewBox="0 0 1240 470">
-        {Array.from({ length: 174 }, (_, i) => {
-          const a = value(i),
-            b = value(i + 1),
-            c = a > b ? "#20b99b" : "#ef4960";
-          return (
-            <g key={i} transform={"translate(" + i * 7 + " 0)"} fill={c}>
-              <path
-                stroke={c}
-                d={"M0 " + (Math.min(a, b) - 7) + "V" + (Math.max(a, b) + 9)}
-              />
-              <rect
-                x="-2"
-                y={Math.min(a, b)}
-                width="5"
-                height={Math.abs(b - a)}
-              />
-              <rect
-                opacity=".4"
-                width="5"
-                y={456 - Math.abs(a - b) * 2}
-                height={Math.abs(a - b) * 2}
-              />
-            </g>
-          );
-        })}
-      </svg>
-    </div>
   );
 }
